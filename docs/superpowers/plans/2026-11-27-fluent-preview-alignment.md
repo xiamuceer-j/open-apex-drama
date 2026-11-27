@@ -30,25 +30,25 @@
 **Files:** pubspec.yaml/updates.json; desktop_app_shell.dart, desktop_scope.dart, search_screen.dart, desktop_settings.dart; page_layout.dart, section_header.dart, underline_tabs.dart, drama_card.dart.
 **Interfaces:** DesktopScope exposes settings-group and primary navigation callbacks and optional shared search controller/focus. DesktopSettings accepts controlled section selection. Existing mobile interfaces remain compatible.
 
-- [ ] Add regression tests for avatar/settings-group routing, cloud settings, single editable search input and updated breadcrumb, navigation collapse, exact poster aspect ratio.
-- [ ] Observe RED; fix root navigation bindings, desktop visual tokens/spacing/tab/button geometry and poster hover without changing providers.
-- [ ] Verify desktop/search/card tests and commit.
+- [x] Add regression tests for avatar/settings-group routing, cloud settings, single editable search input and updated breadcrumb, navigation collapse, exact poster aspect ratio.
+- [x] Observe RED; fix root navigation bindings, desktop visual tokens/spacing/tab/button geometry and poster hover without changing providers.
+- [x] Verify desktop/search/card tests and commit.
 
 ### Task 2: Page parity
 
 **Files:** home/category/rank/recent_updates/following/desktop_drama_detail/desktop_settings/watch_feed screens; continue_watching_row, episode_button, watch_feed_page; playback_prefs.
 **Interfaces:** Home recommendations retain channels in compact selector; recent releases reuse grid data. Updates “正在追的” filters only currently loaded real records. Resume rows and metadata use actual history. Desktop autoplay preference connects settings to the existing player option.
 
-- [ ] Add failing tests for home recent grid and compact channels, two visible filter groups, favorite-only updates, settings autoplay, detail no redundant header, feed detail route.
-- [ ] Match preview page headers, surfaced filter panel, rank rows, detail/season grid, compact resume/history, grouped settings and feed margins/information. Retain all actual filtering and error states.
-- [ ] Verify desktop/catalog/history/sync tests; render actual Flutter pages next to preview at identical content sizes; commit.
+- [x] Add failing tests for home recent grid and compact channels, two visible filter groups, favorite-only updates, settings autoplay, detail no redundant header, feed detail route.
+- [x] Match preview page headers, surfaced filter panel, rank rows, detail/season grid, compact resume/history, grouped settings and feed margins/information. Retain all actual filtering and error states.
+- [x] Verify desktop/catalog/history/sync tests; render actual Flutter pages next to preview at identical content sizes; commit.
 
 ### Task 3: Player parity and final package
 
 **Files:** player_screen.dart, desktop_player_frame.dart; Windows player tests; README/validation record; package outputs.
 **Interfaces:** Stable media child keeps its identity while desktop frame draws header and control background; transport handles danmaku/favorite/share without vertical desktop action rail. Existing immersive and mini player paths remain.
 
-- [ ] Add failing regression tests for desktop header/panel toggle, complete navigation, five-column episode panel and settings autoplay state; verify resize and hidden control behavior.
-- [ ] Match preview dark header/transport/panel, episode ranges/current marker, keyboard hints and compact nav. Verify playback/gesture/sleep tests.
-- [ ] Run full tests/analyzer and one fresh whole-change review; fix consequential findings with reproduction tests.
-- [ ] Run native layouts and real-media continuity checks; build production 1.5.9 installer/ZIP; check CRC/dependencies/version and SDK startup; archive hashes and record final validation.
+- [x] Add failing regression tests for desktop header/panel toggle, complete navigation, five-column episode panel and settings autoplay state; verify resize and hidden control behavior.
+- [x] Match preview dark header/transport/panel, episode ranges/current marker, keyboard hints and compact nav. Verify playback/gesture/sleep tests.
+- [x] Run full tests/analyzer and one fresh whole-change review; fix consequential findings with reproduction tests.
+- [x] Run native layouts and real-media continuity checks; build production 1.5.9 installer/ZIP; check CRC/dependencies/version and SDK startup; archive hashes and record final validation.
