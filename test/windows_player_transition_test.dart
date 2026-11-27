@@ -25,6 +25,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     playbackRateNotifier.value = 1;
+    windowsAutoPlayNotifier.value = true;
     players = [];
     nextOpenGate = null;
   });
@@ -92,14 +93,84 @@ void main() {
   }
 
   bool controlsVisible(WidgetTester tester) {
-    final wrapper = find
-        .ancestor(
-          of: find.byTooltip('返回'),
-          matching: find.byType(AnimatedOpacity),
-        )
-        .first;
+    final wrapper = find.byKey(const ValueKey('player-controls'));
     return tester.widget<AnimatedOpacity>(wrapper).opacity > 0;
   }
+
+  for (final width in [600.0, 900.0, 1440.0]) {
+    testWidgets(
+      'Windows transport remains reachable at $width width and 150 percent text',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(tester);
+        tester.view.physicalSize = Size(width, 720);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final tooltip in ['播放', '上一集', '下一集', '静音', '选集', '全屏']) {
+          expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
+        }
+        await tester.tap(find.byTooltip('更多播放操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('收藏').hitTestable());
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('更多播放操作'));
+        await tester.pumpAndSettle();
+        expect(find.text('取消收藏').hitTestable(), findsOneWidget);
+        expect(find.text('清晰度').hitTestable(), findsOneWidget);
+        expect(find.text('播放设置').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
+
+  testWidgets(
+    'Windows frame header and transport match preview without replacing playback',
+    (tester) async {
+      await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('desktop-player-header')),
+          matching: find.byTooltip('关闭选集面板').hitTestable(),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('已暂停'), findsOneWidget);
+      final transport = find.byKey(const ValueKey('desktop-transport'));
+      expect(
+        find.descendant(of: transport, matching: find.byTooltip('收藏')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('PageUp / PageDown'), findsOneWidget);
+      final active = players.first;
+      await tester.tap(find.byTooltip('关闭选集面板'));
+      await tester.pump();
+      expect(players, hasLength(1));
+      expect(active.state.playing, isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows player honors the saved autoplay preference and persists toggles',
+    (tester) async {
+      windowsAutoPlayNotifier.value = false;
+      await open(tester);
+      final switchFinder = find.widgetWithText(SwitchListTile, '自动播放下一集');
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+      await tester.tap(switchFinder);
+      await tester.pump();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('playback.windowsAutoPlay.v1'), isTrue);
+      expect(windowsAutoPlayNotifier.value, isTrue);
+      await settle(tester);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'Windows cursor hides with controls and returns on movement or pause',
@@ -302,8 +373,8 @@ void main() {
       await settle(tester);
       expect(players.last.state.playing, isTrue);
       expect(find.byTooltip('暂停'), findsOneWidget);
-      expect(find.text('00:00'), findsOneWidget);
-      expect(find.text('01:59'), findsNothing);
+      expect(find.text('00:00 / 02:00'), findsOneWidget);
+      expect(find.textContaining('01:59'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       await tester.pump();
       expect(find.byTooltip('播放'), findsOneWidget);
@@ -623,6 +694,10 @@ void main() {
     expect(players, hasLength(1));
     expect(active.state.position.inSeconds, 37);
     expect(active.state.playing, isTrue);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 350));
+    await mouse.moveTo(const Offset(610, 350));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭选集面板'));
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
@@ -631,6 +706,8 @@ void main() {
       find.byKey(const ValueKey('desktop-episode-panel')).hitTestable(),
       findsNothing,
     );
+    await mouse.moveTo(const Offset(620, 350));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('展开选集面板'));
     await tester.pump();
     await tester.tap(
@@ -643,6 +720,7 @@ void main() {
     expect(find.textContaining('第3集'), findsWidgets);
     expect(players.last.state.playing, isTrue);
     expect(tester.takeException(), isNull);
+    await mouse.removePointer();
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   testWidgets('Windows initial playback resumes matching unfinished history', (
     tester,

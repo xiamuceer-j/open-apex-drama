@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import '../models/playback.dart';
 import '../models/series_detail.dart';
 import '../theme/app_theme.dart';
+import '../theme/app_colors.dart';
 import 'episode_button.dart';
 
 /// The media child always occupies the same slot, including full screen and
@@ -18,6 +19,7 @@ class DesktopPlayerFrame extends StatelessWidget {
     required this.onTogglePanel,
     this.onNavigate,
     this.onHover,
+    this.header,
   });
   final Widget media;
   final Widget panel;
@@ -26,6 +28,7 @@ class DesktopPlayerFrame extends StatelessWidget {
   final VoidCallback onTogglePanel;
   final ValueChanged<int>? onNavigate;
   final ValueChanged<PointerHoverEvent>? onHover;
+  final Widget? header;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -40,50 +43,70 @@ class DesktopPlayerFrame extends StatelessWidget {
               child: Offstage(
                 offstage: immersive,
                 child: ColoredBox(
-                  color: const Color(0xFF17191F),
+                  color: context.colors.navBar,
                   child: Column(
                     children: [
-                      const SizedBox(height: 18),
-                      IconButton(
-                        tooltip: '退出播放',
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: const Icon(
-                          Icons.arrow_back,
-                          color: Colors.white70,
-                        ),
+                      const SizedBox(height: 22),
+                      Image.asset(
+                        'assets/images/logo.png',
+                        width: 28,
+                        height: 28,
                       ),
+                      const SizedBox(height: 22),
                       if (onNavigate != null) ...[
                         for (final item in [
                           (0, '首页', Icons.home_outlined),
                           (1, '剧库', Icons.grid_view),
+                          (2, '排行榜', Icons.bar_chart_rounded),
+                          (3, '最近更新', Icons.update_rounded),
                           (4, '随心看', Icons.play_circle_outline),
                           (5, '我的片库', Icons.video_library_outlined),
                         ])
                           IconButton(
                             tooltip: item.$2,
                             onPressed: () => onNavigate!(item.$1),
-                            icon: Icon(item.$3, color: Colors.white70),
+                            icon: Icon(
+                              item.$3,
+                              color: context.colors.textSecondary,
+                            ),
                           ),
                       ],
                       const Spacer(),
-                      IconButton(
-                        tooltip: panelOpen ? '关闭选集面板' : '展开选集面板',
-                        onPressed: onTogglePanel,
-                        icon: const Icon(
-                          Icons.view_sidebar_outlined,
-                          color: Colors.white70,
+                      if (onNavigate != null)
+                        IconButton(
+                          tooltip: '设置',
+                          onPressed: () => onNavigate!(6),
+                          icon: Icon(
+                            Icons.settings_outlined,
+                            color: context.colors.textSecondary,
+                          ),
                         ),
-                      ),
                       const SizedBox(height: 18),
                     ],
                   ),
                 ),
               ),
             ),
-            Expanded(child: media),
-            Offstage(
-              offstage: !showPanel,
-              child: SizedBox(width: 262, child: panel),
+            Expanded(
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: immersive || header == null ? 0 : 55,
+                    child: Offstage(offstage: immersive, child: header),
+                  ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Expanded(child: media),
+                        Offstage(
+                          offstage: !showPanel,
+                          child: SizedBox(width: 262, child: panel),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -187,7 +210,7 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
     return Theme(
       data: AppTheme.dark,
       child: Material(
-        color: const Color(0xFF20232B),
+        color: const Color(0xFF15171C),
         child: Column(
           children: [
             Padding(
@@ -196,9 +219,9 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                 children: [
                   const Expanded(
                     child: Text(
-                      '选集',
+                      '剧集',
                       style: TextStyle(
-                        fontSize: 18,
+                        fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -217,10 +240,7 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                 children: [
                   Text(
                     widget.title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                   const SizedBox(height: 12),
                   if (_seasons.length > 1)
@@ -239,6 +259,30 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                       ],
                     ),
                   const SizedBox(height: 14),
+                  if (episodes.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(
+                        children: [
+                          Text(
+                            '${episodes.first.number}–${episodes.last.number} 集',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white60,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (sameSeason)
+                            Text(
+                              '正在看 ${widget.current}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFEF7183),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   if (_loading)
                     const LinearProgressIndicator()
                   else if (_failed)
@@ -254,7 +298,7 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                         final columns =
                             MediaQuery.textScalerOf(context).scale(14) > 20
                             ? 3
-                            : 4;
+                            : 5;
                         final width =
                             (bounds.maxWidth - (columns - 1) * 8) / columns;
                         return Wrap(
@@ -278,13 +322,28 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                       },
                     ),
                   const SizedBox(height: 18),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      '自动播放下一集',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: widget.autoPlay,
+                    onChanged: (_) => widget.onToggleAutoPlay(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '空格：播放 / 暂停\n← →：快退 / 快进\nPageUp / PageDown：切换剧集',
+                    style: TextStyle(
+                      fontSize: 10,
+                      height: 1.9,
+                      color: Colors.white60,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
                 ],
               ),
-            ),
-            SwitchListTile(
-              title: const Text('自动播放下一集', style: TextStyle(fontSize: 12)),
-              value: widget.autoPlay,
-              onChanged: (_) => widget.onToggleAutoPlay(),
             ),
           ],
         ),
