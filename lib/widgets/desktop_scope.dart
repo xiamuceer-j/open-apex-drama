@@ -31,6 +31,7 @@ class DesktopScope extends InheritedWidget {
   const DesktopScope({
     super.key,
     required this.openPrimary,
+    this.openContinueWatching,
     this.playbackChanged,
     this.openSettings,
     this.settingsSection,
@@ -39,6 +40,7 @@ class DesktopScope extends InheritedWidget {
     required super.child,
   });
   final ValueChanged<int> openPrimary;
+  final VoidCallback? openContinueWatching;
   final void Function(bool open, bool sleepTimer)? playbackChanged;
   final ValueChanged<DesktopSettingsSection>? openSettings;
   final ValueNotifier<DesktopSettingsSection>? settingsSection;

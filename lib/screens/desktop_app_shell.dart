@@ -40,6 +40,7 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
   final _feedSuppressed = ValueNotifier<bool>(false);
   final _search = DesktopSearchSession();
   final _settingsSection = ValueNotifier(DesktopSettingsSection.appearance);
+  final _followingTab = ValueNotifier(FollowingTab.continueWatching);
   Route<void>? _searchRoute;
   String? _routeLabel;
   bool? _collapsed;
@@ -106,6 +107,7 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
     _feedSuppressed.dispose();
     _search.dispose();
     _settingsSection.dispose();
+    _followingTab.dispose();
     super.dispose();
   }
 
@@ -213,6 +215,10 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
                           .copyWith(size: Size(area.maxWidth, area.maxHeight)),
                       child: DesktopScope(
                         openPrimary: _select,
+                        openContinueWatching: () {
+                          _followingTab.value = FollowingTab.continueWatching;
+                          _select(5);
+                        },
                         openSettings: _openSettings,
                         settingsSection: _settingsSection,
                         toggleNavigation: _toggleNavigation,
@@ -239,6 +245,7 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
                                     secondary: _secondary,
                                     playbackOpen: _playbackOpen,
                                     feedSuppressed: _feedSuppressed,
+                                    followingTab: _followingTab,
                                   ),
                                 ),
                               ),
@@ -458,17 +465,18 @@ class _DesktopPages extends StatefulWidget {
     required this.secondary,
     required this.playbackOpen,
     required this.feedSuppressed,
+    required this.followingTab,
   });
   final ValueNotifier<int> index;
   final ValueNotifier<bool> secondary;
   final ValueNotifier<bool> playbackOpen;
   final ValueNotifier<bool> feedSuppressed;
+  final ValueNotifier<FollowingTab> followingTab;
   @override
   State<_DesktopPages> createState() => _DesktopPagesState();
 }
 
 class _DesktopPagesState extends State<_DesktopPages> {
-  FollowingTab tab = FollowingTab.continueWatching;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
@@ -476,6 +484,7 @@ class _DesktopPagesState extends State<_DesktopPages> {
       widget.secondary,
       widget.playbackOpen,
       widget.feedSuppressed,
+      widget.followingTab,
     ]),
     builder: (_, _) => IndexedStack(
       index: widget.index.value,
@@ -494,8 +503,8 @@ class _DesktopPagesState extends State<_DesktopPages> {
         ),
         FollowingScreen(
           key: const PageStorageKey('desktop-collection'),
-          selectedTab: tab,
-          onTabChanged: (value) => setState(() => tab = value),
+          selectedTab: widget.followingTab.value,
+          onTabChanged: (value) => widget.followingTab.value = value,
         ),
         const SettingsScreen(key: PageStorageKey('desktop-settings')),
       ],

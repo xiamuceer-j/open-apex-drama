@@ -14,6 +14,8 @@ import 'package:apexduanju/providers/data_providers.dart';
 import 'package:apexduanju/providers/watch_providers.dart';
 import 'package:apexduanju/screens/drama_detail_screen.dart';
 import 'package:apexduanju/screens/home_screen.dart';
+import 'package:apexduanju/screens/rank_screen.dart';
+import 'package:apexduanju/screens/following_screen.dart';
 import 'package:apexduanju/screens/search_screen.dart';
 import 'package:apexduanju/widgets/page_layout.dart';
 import 'package:apexduanju/app_state/appearance.dart';
@@ -314,6 +316,81 @@ void main() {
     );
     scope.openPrimary(0);
     await tester.pump();
+    expect(tester.takeException(), isNull);
+  }, variant: windows);
+
+  testWidgets(
+    'home continue watching opens its tab after favorites were selected',
+    (tester) async {
+      await pumpApp(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HomeScreen)),
+      );
+      await container
+          .read(historyProvider.notifier)
+          .upsertWatchProgress(
+            snapshotFromDrama(
+              mockHero,
+              episodeNumber: 2,
+              progressSeconds: 30,
+              durationSeconds: 120,
+            ),
+          );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('我的片库'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('收藏').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('首页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('我的片库'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FollowingScreen>(find.byType(FollowingScreen))
+            .selectedTab,
+        FollowingTab.favorites,
+      );
+      await tester.tap(find.byTooltip('首页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看全部'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FollowingScreen>(find.byType(FollowingScreen))
+            .selectedTab,
+        FollowingTab.continueWatching,
+      );
+      expect(find.text(mockHero.title), findsWidgets);
+    },
+    variant: windows,
+  );
+
+  testWidgets('player navigation returns to the selected desktop destination', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final player = FakePlatformPlayer();
+    final result = openPlayer(
+      tester.element(find.byType(HomeScreen)),
+      mockHero,
+      environment: PlayerEnvironment(platformPlayerFactory: () => player),
+    );
+    await tester.pump();
+    for (int i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    final navigation = find.descendant(
+      of: find.byType(PlayerScreen),
+      matching: find.byTooltip('排行榜'),
+    );
+    expect(navigation.hitTestable(), findsOneWidget);
+    await tester.tap(navigation);
+    await tester.pumpAndSettle();
+    expect(await result, isFalse);
+    expect(find.byType(PlayerScreen), findsNothing);
+    expect(find.byType(RankScreen).hitTestable(), findsOneWidget);
+    expect(player.disposed, isTrue);
     expect(tester.takeException(), isNull);
   }, variant: windows);
 

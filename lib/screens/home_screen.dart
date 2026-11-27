@@ -48,7 +48,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.dispose();
   }
 
-  /// 当前频道数据（含 mock 降级标记）。
+  /// 当前频道数据（含加载失败标记）。
   AsyncValue<HomeFeed> get _feedAsync =>
       ref.watch(homeFeedProvider(HomeFeedKey(_tabs[_tabIndex], _cursor)));
 
@@ -157,7 +157,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         title: '继续观看',
                         trailing: '查看全部',
                         onTrailingTap: () =>
-                            DesktopScope.maybeOf(context)?.openPrimary(5),
+                            DesktopScope.maybeOf(context)?.openContinueWatching
+                                ?.call(),
                       ),
                       const SizedBox(height: 12),
                       const ContinueWatchingRow(),
@@ -187,12 +188,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ),
-            if (feedValue != null && feedValue.isFallback)
+            if (feedAsync.hasError || feedValue?.isFallback == true)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(horizontal, 10, horizontal, 0),
                   child: _FallbackBanner(
-                    reason: feedValue.fallbackReason,
+                    reason: feedValue?.fallbackReason ?? '请检查网络后重试',
                     onRetry: _retry,
                   ),
                 ),
@@ -267,6 +268,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   delegate: SliverChildBuilderDelegate(
                     (BuildContext context, int index) => const _SkeletonCard(),
                     childCount: columns * 2,
+                  ),
+                ),
+              )
+            else if (feed.isEmpty &&
+                !feedAsync.hasError &&
+                feedValue?.isFallback != true)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizontal,
+                    vertical: 24,
+                  ),
+                  child: Column(
+                    children: [
+                      const Text('暂无推荐'),
+                      TextButton.icon(
+                        onPressed: _retry,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('刷新'),
+                      ),
+                    ],
                   ),
                 ),
               )
@@ -388,7 +410,7 @@ class _FallbackBanner extends StatelessWidget {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  '演示数据 · $reason',
+                  '加载失败 · $reason',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

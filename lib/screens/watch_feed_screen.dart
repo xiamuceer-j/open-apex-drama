@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../data/mock_data.dart';
 import '../models/drama.dart';
 import '../models/playback.dart';
 import '../player/player_environment.dart';
@@ -80,7 +79,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   static const HomeFeedKey _feedKey = HomeFeedKey('推荐');
 
   final PageController _controller = PageController();
-  List<Drama> _feed = mockDramas;
+  List<Drama> _feed = const [];
   String _cursor = '';
   bool _hasMore = false;
   bool _initialized = false;
@@ -554,7 +553,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     _next = null;
     _failed.clear();
     _initialized = false;
-    _feed = mockDramas;
+    _feed = const [];
     _cursor = '';
     _hasMore = false;
     _loadingMore = false;
@@ -586,7 +585,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         _next = null;
         _failed.clear();
         _initialized = false;
-        _feed = mockDramas;
+        _feed = const [];
         _cursor = '';
         _hasMore = false;
         _loadingMore = false;
@@ -601,18 +600,44 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     final HomeFeed? first = feedAsync.value;
     if (!_initialized && first != null) {
       _initialized = true;
-      _feed = first.items.isEmpty ? mockDramas : first.items;
-      _cursor = first.items.isEmpty ? '' : first.cursor;
-      _hasMore = first.items.isEmpty ? false : first.hasMore;
+      _feed = first.items;
+      _cursor = first.cursor;
+      _hasMore = first.hasMore;
     }
-    // 降级 mock 数据的 id 对真实 SDK 无效，只展示封面，不自动解析。
+    // 只有成功取到内容后才允许解析和自动播放。
     _autoplayAllowed = first != null && !first.isFallback;
     final int total = _feed.length;
     if (total == 0) {
-      return const ColoredBox(
-        color: AppTokens.playerBackground,
-        child: Center(
-          child: Text('暂无推荐', style: TextStyle(color: Colors.white70)),
+      final failed = feedAsync.hasError || first?.isFallback == true;
+      return _frame(
+        context,
+        ColoredBox(
+          color: isWindowsDesktop
+              ? context.colors.surface
+              : AppTokens.playerBackground,
+          child: Center(
+            child: feedAsync.isLoading
+                ? const CircularProgressIndicator()
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        failed ? '加载失败' : '暂无推荐',
+                        style: TextStyle(
+                          color: isWindowsDesktop
+                              ? context.colors.textSecondary
+                              : Colors.white70,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        onPressed: _shuffle,
+                        icon: const Icon(Icons.refresh),
+                        label: Text(failed ? '重试' : '刷新'),
+                      ),
+                    ],
+                  ),
+          ),
         ),
       );
     }
@@ -728,6 +753,10 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         ),
       ),
     );
+    return _frame(context, content);
+  }
+
+  Widget _frame(BuildContext context, Widget content) {
     if (!isWindowsDesktop) return content;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

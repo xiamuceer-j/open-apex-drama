@@ -168,7 +168,7 @@ class HomeFeedKey {
   String toString() => 'HomeFeedKey($channelLabel, "$cursor")';
 }
 
-/// 首页频道数据；SDK 失败或频道未接入时降级 mock 并标记。
+/// 首页频道数据；SDK 失败时保留错误状态，示例内容仅由显式 mock 模式提供。
 @immutable
 class HomeFeed {
   const HomeFeed({
@@ -181,53 +181,40 @@ class HomeFeed {
 
   final List<Drama> items;
 
-  /// 下一页游标；空串表示没有下一页（真实数据或降级数据都一样）。
+  /// 下一页游标；空串表示没有下一页。
   final String cursor;
   final bool hasMore;
   final bool isFallback;
   final String fallbackReason;
 }
 
-final homeFeedProvider = FutureProvider.family<HomeFeed, HomeFeedKey>(
-  (Ref ref, HomeFeedKey key) async {
-    final CatalogRepository repo = ref.watch(catalogRepositoryProvider);
-    if (repo is MockCatalogRepository) {
-      return _toFeed(
-        await repo.discoverFeed(key.channelLabel, cursor: key.cursor),
-      );
-    }
-    try {
-      final DramaPage page = await repo.discoverFeed(
-        key.channelLabel,
-        cursor: key.cursor,
-      );
-      if (page.items.isNotEmpty) {
-        return _toFeed(page);
-      }
-      return await _fallback(key.channelLabel, '该频道暂时没有内容');
-    } on ApiException catch (error) {
-      return await _fallback(key.channelLabel, error.userMessage);
-    } on UnsupportedError {
-      return await _fallback(key.channelLabel, '该频道暂未接入真实数据');
-    }
-  },
-);
+final homeFeedProvider = FutureProvider.family<HomeFeed, HomeFeedKey>((
+  Ref ref,
+  HomeFeedKey key,
+) async {
+  final CatalogRepository repo = ref.watch(catalogRepositoryProvider);
+  if (repo is MockCatalogRepository) {
+    return _toFeed(
+      await repo.discoverFeed(key.channelLabel, cursor: key.cursor),
+    );
+  }
+  try {
+    final DramaPage page = await repo.discoverFeed(
+      key.channelLabel,
+      cursor: key.cursor,
+    );
+    return _toFeed(page);
+  } on ApiException catch (error) {
+    return _failedFeed(error.userMessage);
+  } on UnsupportedError {
+    return _failedFeed('该频道暂未接入真实数据');
+  }
+});
 
-HomeFeed _toFeed(DramaPage page) => HomeFeed(
-  items: page.items,
-  cursor: page.cursor,
-  hasMore: page.hasMore,
-);
+HomeFeed _toFeed(DramaPage page) =>
+    HomeFeed(items: page.items, cursor: page.cursor, hasMore: page.hasMore);
 
-/// 降级到演示数据。只给第一页且标记无下一页：游标属于真实数据源，
-/// 拿它去请求演示数据没有意义；此时「换一换」退回本地轮转。
-Future<HomeFeed> _fallback(String channelLabel, String reason) async {
-  final DramaPage page = await MockCatalogRepository().discoverFeed(
-    channelLabel,
-  );
-  return HomeFeed(
-    items: page.items,
-    isFallback: true,
-    fallbackReason: reason,
-  );
+/// 失败不补造剧目，也不沿用失效游标；页面提供重试入口。
+HomeFeed _failedFeed(String reason) {
+  return HomeFeed(items: const [], isFallback: true, fallbackReason: reason);
 }
