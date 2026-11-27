@@ -109,6 +109,9 @@ class WindowsEpisodePreloader {
         return;
       }
       owned.frameReady = ready;
+      // A decoded short cache is already useful at a handoff. Do not discard it
+      // merely because a slow CDN has not delivered the full five-second goal.
+      owned.timeout?.cancel();
       owned.checkReady();
     } catch (_) {
       if (current()) _retire();
@@ -116,13 +119,17 @@ class WindowsEpisodePreloader {
     }
   }
 
-  PlayerBundle? take(WindowsPreloadTarget target) {
+  PlayerBundle? take(
+    WindowsPreloadTarget target, {
+    bool allowPartialBuffer = false,
+  }) {
     final slot = _slot;
     if (_disposed ||
         slot == null ||
         slot.target.identity != target.identity ||
         !slot.target.fresh(now()) ||
-        !slot.ready) {
+        !(slot.ready ||
+            (allowPartialBuffer && slot.opened && slot.frameReady))) {
       return null;
     }
     _generation++;

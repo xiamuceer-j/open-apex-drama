@@ -9,6 +9,7 @@ import 'package:apexduanju/providers/watch_providers.dart';
 import 'package:apexduanju/screens/player_screen.dart';
 import 'package:apexduanju/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,7 +34,7 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {FocusNode? inputFocus}) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -48,6 +49,28 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.light,
+          builder: inputFocus == null
+              ? null
+              : (context, child) => Stack(
+                  children: [
+                    child!,
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: Overlay(
+                        initialEntries: [
+                          OverlayEntry(
+                            builder: (_) => Align(
+                              alignment: Alignment.topCenter,
+                              child: Material(
+                                child: TextField(focusNode: inputFocus),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
           home: PlayerScreen(
             drama: mockHero,
             environment: PlayerEnvironment(
@@ -76,6 +99,162 @@ void main() {
         .first;
     return tester.widget<AnimatedOpacity>(wrapper).opacity > 0;
   }
+
+  testWidgets(
+    'Windows cursor hides with controls and returns on movement or pause',
+    (tester) async {
+      await open(tester);
+      final mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        pointer: 1,
+      );
+      await mouse.addPointer(location: const Offset(600, 350));
+      await mouse.moveTo(const Offset(610, 350));
+      await tester.pump();
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.basic,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      expect(controlsVisible(tester), isFalse);
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.none,
+      );
+      await mouse.moveTo(const Offset(620, 350));
+      await tester.pump();
+      expect(controlsVisible(tester), isTrue);
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.basic,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(
+        tester.binding.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.basic,
+      );
+      await mouse.removePointer();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
+    'Windows conventional keyboard controls change playback volume and position',
+    (tester) async {
+      await open(tester);
+      final active = players.first;
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.pump();
+      expect(active.state.playing, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.pump();
+      expect(active.state.playing, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(active.state.volume, closeTo(95, 0.001));
+      expect(find.textContaining('第1集'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(active.state.volume, 100);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+      await tester.pump();
+      expect(active.state.position, const Duration(seconds: 60));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pump();
+      expect(active.state.position, const Duration(seconds: 50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await tester.pump();
+      expect(active.state.position, const Duration(seconds: 60));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(active.state.position, const Duration(seconds: 65));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(active.state.position, const Duration(seconds: 60));
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await tester.pump();
+      expect(active.state.volume, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(active.state.volume, closeTo(5, 0.001));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('Windows held toggle is single action but held seek repeats', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyK);
+    await tester.pump();
+    expect(players.first.state.playing, isFalse);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    expect(players.first.state.position, const Duration(seconds: 10));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets(
+    'Windows space ignores modifiers and focused buttons cannot double-activate',
+    (tester) async {
+      await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(players.first.state.playing, isTrue);
+      Focus.of(tester.element(find.byIcon(Icons.skip_next_rounded)))
+          .requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await settle(tester);
+      expect(players.first.state.playing, isFalse);
+      expect(find.textContaining('第1集'), findsWidgets);
+      expect(players, hasLength(1));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('Windows playback shortcuts leave editable input alone', (
+    tester,
+  ) async {
+    final focus = FocusNode();
+    await open(tester, inputFocus: focus);
+    focus.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(players.first.state.playing, isTrue);
+    expect(players.first.state.volume, 100);
+    expect(find.textContaining('第1集'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    focus.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Windows modal sheet does not consume playback shortcuts', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('定时关闭'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pump();
+    expect(players.first.state.playing, isFalse);
+    expect(find.textContaining('第1集'), findsWidgets);
+    expect(players, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets(
     'Windows EOF does not reveal hidden controls during next episode',
@@ -110,6 +289,66 @@ void main() {
     expect(controlsVisible(tester), isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets(
+    'Windows new player resets playback button and progress snapshots',
+    (tester) async {
+      await open(tester);
+      players.first.tickPosition(const Duration(seconds: 119));
+      await settle(tester);
+      players.last.tickBuffer(const Duration(seconds: 6));
+      await tester.pump();
+      players.first.emitEpisodeEnd();
+      await settle(tester);
+      expect(players.last.state.playing, isTrue);
+      expect(find.byTooltip('暂停'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
+      expect(find.text('01:59'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(find.byTooltip('播放'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(find.byTooltip('暂停'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets('Windows EOF buffering pulse preserves the prepared player', (
+    tester,
+  ) async {
+    await open(tester);
+    players.first.tickPosition(const Duration(seconds: 119));
+    await settle(tester);
+    final standby = players.last;
+    standby.tickBuffer(const Duration(seconds: 6));
+    await tester.pump();
+    players.first.emitBuffering(true);
+    await tester.pump(const Duration(milliseconds: 50));
+    players.first.emitEpisodeEnd();
+    await settle(tester);
+    expect(standby.disposed, isFalse);
+    expect(players, hasLength(2));
+    expect(standby.state.playing, isTrue);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets(
+    'Windows transient buffering does not throw away next episode cache',
+    (tester) async {
+      await open(tester);
+      players.first.tickPosition(const Duration(seconds: 101));
+      await settle(tester);
+      final standby = players.last;
+      players.first.emitBuffering(true);
+      await tester.pump(const Duration(milliseconds: 100));
+      players.first.emitBuffering(false);
+      await tester.pump(const Duration(seconds: 1));
+      expect(standby.disposed, isFalse);
+      expect(players, hasLength(2));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   testWidgets('Windows next episode adopts buffered player without reopening', (
     tester,
   ) async {
@@ -142,6 +381,7 @@ void main() {
       await settle(tester);
       expect(players, hasLength(2));
       players.first.emitBuffering(true);
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.pump();
       expect(players.last.disposed, isTrue);
       players.first.emitBuffering(false);
@@ -151,7 +391,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
-  testWidgets('Windows unready preload falls back without waiting for buffer', (
+  testWidgets('Windows decoded short buffer is reused without reopening', (
     tester,
   ) async {
     await open(tester);
@@ -159,9 +399,13 @@ void main() {
     await settle(tester);
     expect(players, hasLength(2));
     final standby = players.last;
+    standby.tickBuffer(const Duration(seconds: 2));
+    await tester.pump();
     players.first.emitEpisodeEnd();
     await settle(tester);
-    expect(standby.disposed, isTrue);
+    expect(standby.disposed, isFalse);
+    expect(players, hasLength(2));
+    expect(standby.openPlayArguments, [false]);
     expect(players.last.state.playing, isTrue);
     expect(find.textContaining('第2集'), findsWidgets);
     expect(controlsVisible(tester), isFalse);
@@ -313,30 +557,34 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('Windows failed next cannot resume or relabel the previous video', (
-    tester,
-  ) async {
-    await open(tester);
-    final store = await ProviderScope.containerOf(
-      tester.element(find.byType(PlayerScreen)),
-    ).read(watchStoreProvider.future);
-    final old = players.first;
-    old.tickPosition(const Duration(seconds: 37));
-    await tester.pump();
-    final gate = Completer<void>();
-    nextOpenGate = gate.future;
-    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
-    await settle(tester);
-    gate.completeError(StateError('network failure'));
-    await settle(tester);
-    expect(find.text('播放失败，请重试'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await tester.pump();
-    expect(old.state.playing, isFalse);
-    await tester.pumpWidget(const SizedBox());
-    await settle(tester);
-    final history = store.history().firstWhere((h) => h.seriesId == mockHero.id);
-    expect(history.lastEpisodeNumber, 1);
-    expect(history.progressSeconds, 37);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  testWidgets(
+    'Windows failed next cannot resume or relabel the previous video',
+    (tester) async {
+      await open(tester);
+      final store = await ProviderScope.containerOf(
+        tester.element(find.byType(PlayerScreen)),
+      ).read(watchStoreProvider.future);
+      final old = players.first;
+      old.tickPosition(const Duration(seconds: 37));
+      await tester.pump();
+      final gate = Completer<void>();
+      nextOpenGate = gate.future;
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await settle(tester);
+      gate.completeError(StateError('network failure'));
+      await settle(tester);
+      expect(find.text('播放失败，请重试'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(old.state.playing, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester);
+      final history = store.history().firstWhere(
+        (h) => h.seriesId == mockHero.id,
+      );
+      expect(history.lastEpisodeNumber, 1);
+      expect(history.progressSeconds, 37);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 }
