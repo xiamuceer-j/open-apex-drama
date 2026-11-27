@@ -16,6 +16,22 @@ class FakePlatformPlayer extends PlatformPlayer {
   /// 按发生顺序记录的调用与事件，如 `open:`、`stop`、`episodeEnd`、`dispose`。
   final List<String> calls = <String>[];
   bool disposed = false;
+  Future<void>? openGate;
+  Future<void>? disposeGate;
+  final List<bool> openPlayArguments = [];
+  final Map<String, String> properties = {};
+
+  void tickBuffer(Duration buffer) {
+    state = state.copyWith(buffer: buffer);
+    bufferController.add(buffer);
+  }
+
+  void emitBuffering(bool buffering) {
+    state = state.copyWith(buffering: buffering);
+    bufferingController.add(buffering);
+  }
+
+  void emitError(String message) => errorController.add(message);
 
   /// 推进播放位置（position 流）。
   void tickPosition(Duration position) {
@@ -46,6 +62,9 @@ class FakePlatformPlayer extends PlatformPlayer {
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     calls.add('open:${(playable as Media).uri}');
+    openPlayArguments.add(play);
+    await openGate;
+    if (disposed) return;
     state = state.copyWith(
       playing: play,
       completed: false,
@@ -115,11 +134,13 @@ class FakePlatformPlayer extends PlatformPlayer {
   /// 播放页通过 `(platform as dynamic).setProperty` 设置解密密钥与 UA。
   Future<void> setProperty(String name, String value) async {
     calls.add('setProperty:$name');
+    properties[name] = value;
   }
 
   @override
   Future<void> dispose() async {
     calls.add('dispose');
+    await disposeGate;
     disposed = true;
     return super.dispose();
   }

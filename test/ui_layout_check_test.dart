@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -774,11 +775,15 @@ void main() {
       tester,
       PlayerScreen(
         drama: mockHero,
-        environment: PlayerEnvironment(platformPlayerFactory: () => backend),
+        environment: PlayerEnvironment(
+          platformPlayerFactory: backend.createPlayer,
+        ),
       ),
       size: const Size(800, 600),
     );
-    final State<StatefulWidget> player = tester.state(find.byType(PlayerScreen));
+    final State<StatefulWidget> player = tester.state(
+      find.byType(PlayerScreen),
+    );
     expect(backend.opens, 1);
     expect(find.byTooltip('打开小窗'), findsNothing);
 
@@ -786,7 +791,12 @@ void main() {
     await tester.pumpAndSettle();
 
     Future<void> enter(Size size) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(20, 20));
+      await mouse.moveTo(const Offset(40, 40));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.byTooltip('打开小窗'));
+      await mouse.removePointer();
       await tester.pump();
       tester.view.physicalSize = size;
       await tester.pump();
@@ -806,17 +816,23 @@ void main() {
     backend.failOpen = true;
     await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byTooltip('后退 10 秒'), findsNothing);
-    expect(find.byTooltip('返回播放窗口').hitTestable(), findsOneWidget);
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('返回播放窗口').hitTestable(), findsNothing);
+    // Windows now pre-resolves the next episode and retries an expired cached
+    // URL once. Its loading indicator is deliberately delayed by 300 ms.
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
     expect(find.text('播放失败，请重试'), findsOneWidget);
     expect(find.byTooltip('后退 10 秒'), findsNothing);
     backend.setPlaying(false);
     backend.failOpen = false;
     await tester.tap(find.text('重试'));
-    await tester.pumpAndSettle();
-    expect(backend.opens, 3);
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(backend.opens, 4);
     expect(find.byTooltip('后退 10 秒'), findsOneWidget);
     expect(calls.where((call) => call.method == 'setOrientation'), isEmpty);
     backend.setVideoSize(720, 1280, rotate: 270);
@@ -852,15 +868,15 @@ void main() {
     ]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('mini player entry is Windows only', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('mini player entry is Windows only', (WidgetTester tester) async {
     final backend = _MiniPlayerBackend();
     await pumpScreen(
       tester,
       PlayerScreen(
         drama: mockHero,
-        environment: PlayerEnvironment(platformPlayerFactory: () => backend),
+        environment: PlayerEnvironment(
+          platformPlayerFactory: backend.createPlayer,
+        ),
       ),
       size: const Size(390, 844),
     );
@@ -894,7 +910,9 @@ void main() {
       tester,
       PlayerScreen(
         drama: mockHero,
-        environment: PlayerEnvironment(platformPlayerFactory: () => backend),
+        environment: PlayerEnvironment(
+          platformPlayerFactory: backend.createPlayer,
+        ),
       ),
       size: const Size(800, 600),
     );
@@ -913,20 +931,23 @@ void main() {
     expect(enterCalls, 2);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('mini player progress slider seeks', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('mini player progress slider seeks', (WidgetTester tester) async {
     const MethodChannel channel = MethodChannel('apexduanju/mini_player');
     final backend = _MiniPlayerBackend();
     final TestDefaultBinaryMessenger messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(channel, (MethodCall call) async => null);
+    messenger.setMockMethodCallHandler(
+      channel,
+      (MethodCall call) async => null,
+    );
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await pumpScreen(
       tester,
       PlayerScreen(
         drama: mockHero,
-        environment: PlayerEnvironment(platformPlayerFactory: () => backend),
+        environment: PlayerEnvironment(
+          platformPlayerFactory: backend.createPlayer,
+        ),
       ),
       size: const Size(800, 600),
     );
@@ -945,6 +966,7 @@ void main() {
     expect(backend.lastSeek, isNotNull);
     expect(backend.lastSeek!.inSeconds, greaterThan(30));
     expect(backend.lastSeek!.inSeconds, lessThanOrEqualTo(100));
+    await tester.pump(const Duration(milliseconds: 500));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('category filter chip tap refreshes the result grid', (
@@ -1237,26 +1259,11 @@ void main() {
   });
 
   test('vertical swipe commits only past threshold or fast flick', () {
-    expect(
-      swipeCommitDirection(dy: -300, velocity: 0, height: 800),
-      1,
-    );
-    expect(
-      swipeCommitDirection(dy: -100, velocity: -900, height: 800),
-      1,
-    );
-    expect(
-      swipeCommitDirection(dy: -100, velocity: 0, height: 800),
-      0,
-    );
-    expect(
-      swipeCommitDirection(dy: 300, velocity: 0, height: 800),
-      -1,
-    );
-    expect(
-      swipeCommitDirection(dy: 100, velocity: 0, height: 800),
-      0,
-    );
+    expect(swipeCommitDirection(dy: -300, velocity: 0, height: 800), 1);
+    expect(swipeCommitDirection(dy: -100, velocity: -900, height: 800), 1);
+    expect(swipeCommitDirection(dy: -100, velocity: 0, height: 800), 0);
+    expect(swipeCommitDirection(dy: 300, velocity: 0, height: 800), -1);
+    expect(swipeCommitDirection(dy: 100, velocity: 0, height: 800), 0);
   });
 
   testWidgets('player vertical swipe advances to the next episode', (
@@ -1296,19 +1303,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('player mobile layout hides next episode and adds settings entry', (
-    WidgetTester tester,
-  ) async {
-    await pumpScreen(
-      tester,
-      PlayerScreen(drama: mockHero),
-      size: const Size(390, 844),
-    );
+  testWidgets(
+    'player mobile layout hides next episode and adds settings entry',
+    (WidgetTester tester) async {
+      await pumpScreen(
+        tester,
+        PlayerScreen(drama: mockHero),
+        size: const Size(390, 844),
+      );
 
-    expect(find.text('下一集'), findsNothing);
-    expect(find.byTooltip('播放设置'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('下一集'), findsNothing);
+      expect(find.byTooltip('播放设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('player mobile settings sheet lists playback options', (
     WidgetTester tester,
@@ -1572,21 +1580,41 @@ const WatchSnapshot _storeFavorite = WatchSnapshot(
 
 void _noop() {}
 
-class _MiniPlayerBackend extends media.PlatformPlayer {
-  _MiniPlayerBackend() : super(configuration: const media.PlayerConfiguration());
-
+class _MiniPlayerBackend {
   int opens = 0;
   bool failOpen = false;
   Duration? lastSeek;
+  final List<_MiniPlayerPlatform> instances = [];
+  _MiniPlayerPlatform get current => instances.lastWhere((p) => !p.disposed);
+
+  media.PlatformPlayer createPlayer() {
+    final player = _MiniPlayerPlatform(this);
+    instances.add(player);
+    return player;
+  }
+
+  void setDuration(Duration duration) {
+    current.setDuration(duration);
+  }
+
+  void setVideoSize(int width, int height, {int rotate = 0}) {
+    current.setVideoSize(width, height, rotate: rotate);
+  }
+
+  void setPlaying(bool playing) {
+    current._setPlaying(playing);
+  }
+}
+
+class _MiniPlayerPlatform extends media.PlatformPlayer {
+  _MiniPlayerPlatform(this.owner)
+    : super(configuration: const media.PlayerConfiguration());
+  final _MiniPlayerBackend owner;
+  bool disposed = false;
 
   void setDuration(Duration duration) {
     state = state.copyWith(duration: duration);
     durationController.add(duration);
-  }
-
-  @override
-  Future<void> seek(Duration duration) async {
-    lastSeek = duration;
   }
 
   void setVideoSize(int width, int height, {int rotate = 0}) {
@@ -1595,15 +1623,15 @@ class _MiniPlayerBackend extends media.PlatformPlayer {
     );
   }
 
-  void setPlaying(bool playing) {
-    playingController.add(playing);
-  }
+  @override
+  Future<void> seek(Duration duration) async => owner.lastSeek = duration;
 
   @override
   Future<void> open(media.Playable playable, {bool play = true}) async {
-    opens++;
+    owner.opens++;
     videoParamsController.add(const media.VideoParams());
-    if (failOpen) throw StateError('open failed');
+    if (owner.failOpen) throw StateError('open failed');
+    _setPlaying(play);
   }
 
   Future<void> setProperty(String key, String value) async {}
@@ -1616,6 +1644,26 @@ class _MiniPlayerBackend extends media.PlatformPlayer {
 
   @override
   Future<void> stop() async {}
+
+  @override
+  Future<void> play() async => _setPlaying(true);
+
+  @override
+  Future<void> pause() async => _setPlaying(false);
+
+  @override
+  Future<void> playOrPause() async => _setPlaying(!state.playing);
+
+  void _setPlaying(bool value) {
+    state = state.copyWith(playing: value);
+    if (!playingController.isClosed) playingController.add(value);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await super.dispose();
+  }
 }
 
 void _absorbTab(FollowingTab _) {}
