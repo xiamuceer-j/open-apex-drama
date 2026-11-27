@@ -1,5 +1,7 @@
 # Windows Fluent 客户端验收记录
 
+> 本文件保留早期 1.6.1 本地构建的历史记录。用户随后要求版本固定在 1.5.9，当前结果以 [1.5.9 A 方案对齐验收记录](2026-11-27-fluent-preview-alignment-validation.md) 为准。
+
 版本：1.6.1+161。开发分支：`feat/fluent-desktop-client`。
 设计与范围见 [设计文档](specs/2026-11-27-fluent-desktop-ui-design.md)。
 
