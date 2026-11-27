@@ -19,10 +19,16 @@ import '../widgets/empty_state.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/section_header.dart';
 import '../widgets/soft_chip.dart';
+import '../widgets/desktop_scope.dart';
 import 'drama_detail_screen.dart';
 
 /// 搜索页入口：压栈全屏搜索页。
 Future<void> openSearch(BuildContext context) {
+  final desktop = DesktopScope.maybeOf(context)?.openSearch;
+  if (desktop != null) {
+    desktop();
+    return Future.value();
+  }
   return Navigator.of(context).push(
     MaterialPageRoute<void>(builder: (BuildContext _) => const SearchScreen()),
   );
@@ -33,9 +39,10 @@ Future<void> openSearch(BuildContext context) {
 /// 2. 输入中（350ms debounce 后）→ [suggestProvider] 联想词；
 /// 3. 已提交 → [searchResultProvider] 结果网格。
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key, this.initialQuery = ''});
+  const SearchScreen({super.key, this.initialQuery = '', this.desktopSession});
 
   final String initialQuery;
+  final DesktopSearchSession? desktopSession;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -44,8 +51,8 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   static const Duration _suggestDebounce = Duration(milliseconds: 350);
 
-  final TextEditingController _controller = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
 
   /// 输入框草稿（每次按键都更新）。
   String _draft = '';
@@ -59,13 +66,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void initState() {
     super.initState();
-    final query = widget.initialQuery.trim();
+    _controller = widget.desktopSession?.controller ?? TextEditingController();
+    _focusNode = widget.desktopSession?.focusNode ?? FocusNode();
+    _draft = _controller.text;
+    final query =
+        widget.desktopSession?.committedQuery ?? widget.initialQuery.trim();
     if (query.isNotEmpty) {
-      _controller.text = query;
+      if (widget.desktopSession == null) _controller.text = query;
       _draft = query;
       _committed = query;
     }
+    if (widget.desktopSession != null) {
+      _controller.addListener(_desktopEdited);
+      widget.desktopSession!.addListener(_desktopSubmitted);
+      if (query.isEmpty && _draft.isNotEmpty) _onChanged(_draft);
+    }
   }
+
+  void _desktopEdited() => _onChanged(_controller.text);
+  void _desktopSubmitted() => _submit(widget.desktopSession!.committedQuery);
 
   Timer? _debounce;
 
@@ -81,8 +100,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _focusNode.dispose();
-    _controller.dispose();
+    if (widget.desktopSession == null) {
+      _focusNode.dispose();
+      _controller.dispose();
+    } else {
+      _controller.removeListener(_desktopEdited);
+      widget.desktopSession!.removeListener(_desktopSubmitted);
+    }
     super.dispose();
   }
 
@@ -236,7 +260,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           bottom: false,
           child: CustomScrollView(
             slivers: <Widget>[
-              SliverToBoxAdapter(child: _buildTopBar(context, horizontal)),
+              if (widget.desktopSession == null)
+                SliverToBoxAdapter(child: _buildTopBar(context, horizontal))
+              else
+                const SliverToBoxAdapter(child: SizedBox(height: 24)),
               ...bodySlivers,
               const SliverToBoxAdapter(child: SizedBox(height: 26)),
             ],
@@ -498,7 +525,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       searchResultProvider(_committed),
     );
     final int columns = dramaGridColumns(contentWidth);
-    final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
+    final double cardWidth =
+        (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     return async.when(
       loading: () => <Widget>[
@@ -508,7 +536,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
               mainAxisSpacing: 18,
-              crossAxisSpacing: 11,
+              crossAxisSpacing: dramaGridSpacing,
               mainAxisExtent: itemExtent,
             ),
             delegate: SliverChildBuilderDelegate(
@@ -632,7 +660,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           mainAxisSpacing: 18,
-          crossAxisSpacing: 11,
+          crossAxisSpacing: dramaGridSpacing,
           mainAxisExtent: itemExtent,
         ),
         delegate: SliverChildBuilderDelegate((BuildContext context, int index) {

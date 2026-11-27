@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 class SectionHeader extends StatelessWidget {
   const SectionHeader({
@@ -31,9 +32,9 @@ class SectionHeader extends StatelessWidget {
               Text(
                 trailing!,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: isWindowsDesktop ? 13 : 11.5,
                   height: 1.2,
-                  color: colors.textTertiary,
+                  color: isWindowsDesktop ? colors.brand : colors.textTertiary,
                 ),
               ),
               const SizedBox(width: 1),
@@ -50,9 +51,9 @@ class SectionHeader extends StatelessWidget {
         Text(
           title,
           style: TextStyle(
-            fontSize: 17.5,
+            fontSize: isWindowsDesktop ? 18 : 17.5,
             height: 1.25,
-            fontWeight: FontWeight.w700,
+            fontWeight: isWindowsDesktop ? FontWeight.w600 : FontWeight.w700,
             letterSpacing: 0.1,
             color: colors.textPrimary,
           ),

@@ -26,6 +26,10 @@ import 'package:apexduanju/player/player_environment.dart';
 import 'package:apexduanju/models/series_detail.dart';
 import 'package:apexduanju/models/playback.dart';
 import 'package:apexduanju/screens/desktop_drama_detail.dart';
+import 'package:apexduanju/screens/desktop_settings.dart';
+import 'package:apexduanju/screens/webdav_sync_screen.dart';
+import 'package:apexduanju/widgets/drama_card.dart';
+import 'package:apexduanju/widgets/poster_artwork.dart';
 
 import 'support/fake_platform_player.dart';
 
@@ -83,6 +87,78 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen).hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  }, variant: windows);
+
+  testWidgets('avatar and cloud open the matching integrated settings group', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.byTooltip('个人资料与设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改'), findsOneWidget);
+    await tester.tap(find.byTooltip('首页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('WebDAV 未配置'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopSettings).hitTestable(), findsOneWidget);
+    expect(
+      tester.widget<WebDavSyncScreen>(find.byType(WebDavSyncScreen)).embedded,
+      isTrue,
+    );
+  }, variant: windows);
+
+  testWidgets('desktop search keeps one editable input and one return route', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final input = find.byKey(const ValueKey('desktop-search'));
+    await tester.enterText(input, '长安');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('首页 / 搜索'), findsOneWidget);
+    await tester.enterText(input, '归来');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('归来 短剧'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen).hitTestable(), findsOneWidget);
+  }, variant: windows);
+
+  testWidgets('appearance layout action collapses the same navigation', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    final before = tester
+        .getTopLeft(find.byKey(const ValueKey('desktop-search')))
+        .dx;
+    await tester.tap(find.text('切换布局'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('desktop-search'))).dx,
+      lessThan(before),
+    );
+    expect(find.text('应用主题'), findsOneWidget);
+  }, variant: windows);
+
+  testWidgets('desktop grid posters keep the preview three by four ratio', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final poster = find
+        .descendant(
+          of: find.byType(DramaCard).first,
+          matching: find.byType(PosterArtwork),
+        )
+        .first;
+    final size = tester.getSize(poster);
+    expect(size.width / size.height, closeTo(.75, .001));
   }, variant: windows);
 
   testWidgets('desktop content uses remaining width at narrow and large text', (

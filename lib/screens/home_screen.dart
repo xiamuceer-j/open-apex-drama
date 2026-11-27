@@ -104,7 +104,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final double horizontal = horizontalPagePadding(context);
     final double contentWidth = pageContentWidth(context);
     final int columns = dramaGridColumns(contentWidth);
-    final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
+    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     final AsyncValue<HomeFeed> feedAsync = _feedAsync;
     // 「换一换」轮转后的展示列表；推荐网格与轮播共用，否则桌面端点了没反应。
@@ -223,7 +223,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
                     mainAxisSpacing: 18,
-                    crossAxisSpacing: 11,
+                    crossAxisSpacing: dramaGridSpacing,
                     mainAxisExtent: itemExtent,
                   ),
                   delegate: SliverChildBuilderDelegate(
@@ -239,7 +239,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
                     mainAxisSpacing: 18,
-                    crossAxisSpacing: 11,
+                    crossAxisSpacing: dramaGridSpacing,
                     mainAxisExtent: itemExtent,
                   ),
                   delegate: SliverChildBuilderDelegate((

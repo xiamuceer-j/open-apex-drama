@@ -140,6 +140,35 @@ abstract final class AppTheme {
       textTheme: textTheme,
       extensions: <ThemeExtension<dynamic>>[palette],
       splashFactory: InkSparkle.splashFactory,
+      filledButtonTheme: isWindowsDesktop
+          ? FilledButtonThemeData(
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                textStyle: const TextStyle(fontSize: 13),
+              ),
+            )
+          : null,
+      outlinedButtonTheme: isWindowsDesktop
+          ? OutlinedButtonThemeData(
+              style: OutlinedButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                textStyle: const TextStyle(fontSize: 13),
+              ),
+            )
+          : null,
+      textButtonTheme: isWindowsDesktop
+          ? TextButtonThemeData(
+              style: TextButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            )
+          : null,
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith<Color>((
           Set<WidgetState> states,

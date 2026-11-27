@@ -11,6 +11,7 @@ import '../theme/app_colors.dart';
 import '../widgets/danmaku_settings.dart';
 import '../widgets/page_header.dart';
 import '../widgets/page_layout.dart';
+import '../widgets/desktop_scope.dart';
 import 'about_screen.dart';
 import 'sdk_debug_screen.dart';
 import 'webdav_sync_screen.dart';
@@ -26,6 +27,36 @@ class _DesktopSettingsState extends State<DesktopSettings> {
   int _group = 0;
   String _version = '';
   bool _checking = false;
+  ValueNotifier<DesktopSettingsSection>? _section;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final section = DesktopScope.maybeOf(context)?.settingsSection;
+    if (!identical(_section, section)) {
+      _section?.removeListener(_sectionChanged);
+      _section = section;
+      _section?.addListener(_sectionChanged);
+      _group = _section?.value.index ?? _group;
+    }
+  }
+
+  void _sectionChanged() => setState(() => _group = _section!.value.index);
+
+  void _selectGroup(int index) {
+    if (_section != null) {
+      _section!.value = DesktopSettingsSection.values[index];
+    } else {
+      setState(() => _group = index);
+    }
+  }
+
+  @override
+  void dispose() {
+    _section?.removeListener(_sectionChanged);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -184,7 +215,10 @@ class _DesktopSettingsState extends State<DesktopSettings> {
               _row(
                 '自适应布局',
                 '导航、海报列数和选集面板随可用空间调整。',
-                const Icon(Icons.desktop_windows_outlined, size: 22),
+                OutlinedButton(
+                  onPressed: DesktopScope.maybeOf(context)?.toggleNavigation,
+                  child: const Text('切换布局'),
+                ),
               ),
             ]),
           if (_group == 1) ...[
@@ -324,7 +358,7 @@ class _DesktopSettingsState extends State<DesktopSettings> {
                             ? context.colors.accentText
                             : context.colors.textSecondary,
                       ),
-                      onPressed: () => setState(() => _group = i),
+                      onPressed: () => _selectGroup(i),
                       child: Text(
                         labels[i],
                         style: const TextStyle(fontSize: 12),

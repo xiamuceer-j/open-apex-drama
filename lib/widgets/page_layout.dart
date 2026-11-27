@@ -15,7 +15,7 @@ double horizontalPagePadding(BuildContext context) {
       ? 1440
       : AppTokens.maxContentWidth;
   final padding = isWindowsDesktop
-      ? (width < 600 ? 16.0 : 28.0)
+      ? (width < 600 ? 16.0 : 30.0)
       : AppTokens.pagePadding;
   if (width > maxContentWidth + padding * 2) {
     return (width - maxContentWidth) / 2;
@@ -36,7 +36,7 @@ double pageContentWidth(BuildContext context) {
 /// Responsive column count for the poster grid.
 /// 宽窗（桌面）阶梯放宽到 6 列，海报尺寸保持接近移动端的观感。
 int dramaGridColumns(double contentWidth) {
-  if (isWindowsDesktop) return (contentWidth / 170).floor().clamp(2, 8);
+  if (isWindowsDesktop) return ((contentWidth + 15) / 185).floor().clamp(2, 8);
   if (contentWidth < 300) {
     return 2;
   }
@@ -52,5 +52,10 @@ int dramaGridColumns(double contentWidth) {
   return 3;
 }
 
-double dramaCardTextHeight(BuildContext context) =>
-    14 + MediaQuery.textScalerOf(context).scale(48);
+double get dramaGridSpacing => isWindowsDesktop ? 15 : 11;
+
+double dramaCardTextHeight(BuildContext context) {
+  final scale = MediaQuery.textScalerOf(context);
+  if (isWindowsDesktop) return 14 + scale.scale(scale.scale(13) > 16 ? 48 : 31);
+  return 14 + scale.scale(48);
+}

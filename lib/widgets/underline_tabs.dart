@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 class UnderlineTabs extends StatelessWidget {
   const UnderlineTabs({
@@ -23,6 +24,39 @@ class UnderlineTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
+    if (isWindowsDesktop) {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (int i = 0; i < labels.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    backgroundColor: i == selectedIndex
+                        ? colors.accentSoft
+                        : colors.surfaceMuted,
+                    foregroundColor: i == selectedIndex
+                        ? colors.accentText
+                        : colors.textSecondary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    textStyle: const TextStyle(fontSize: 13),
+                  ),
+                  onPressed: () => onChanged(i),
+                  child: Text(labels[i]),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(

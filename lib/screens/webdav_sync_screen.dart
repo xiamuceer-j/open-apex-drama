@@ -9,9 +9,15 @@ import '../widgets/ambient_glow.dart';
 import '../widgets/app_pill_button.dart';
 import '../widgets/page_header.dart';
 import '../widgets/page_layout.dart';
+import '../widgets/desktop_scope.dart';
 
 /// 打开 WebDAV 云同步管理页（设置页与追剧页右上角设置图标共用）。
 Future<void> openWebDavSync(BuildContext context) {
+  final desktop = DesktopScope.maybeOf(context)?.openSettings;
+  if (desktop != null) {
+    desktop(DesktopSettingsSection.webDav);
+    return Future.value();
+  }
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (BuildContext _) => const WebDavSyncScreen(),

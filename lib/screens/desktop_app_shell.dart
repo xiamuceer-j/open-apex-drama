@@ -38,16 +38,48 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
   final _secondary = ValueNotifier<bool>(false);
   final _playbackOpen = ValueNotifier<bool>(false);
   final _feedSuppressed = ValueNotifier<bool>(false);
-  final _search = TextEditingController();
-  final _searchFocus = FocusNode();
+  final _search = DesktopSearchSession();
+  final _settingsSection = ValueNotifier(DesktopSettingsSection.appearance);
+  Route<void>? _searchRoute;
+  String? _routeLabel;
   bool? _collapsed;
   late final NavigatorObserver _observer = _DesktopObserver(_routeChanged);
 
-  void _routeChanged() {
+  void _routeChanged(Route<dynamic>? route) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _secondary.value = _navigator.currentState?.canPop() ?? false;
+        setState(() => _routeLabel = route?.settings.name);
       }
+    });
+  }
+
+  void _openSettings(DesktopSettingsSection section) {
+    _settingsSection.value = section;
+    _select(6);
+  }
+
+  void _toggleNavigation() => setState(() {
+    _collapsed = !(_collapsed ?? MediaQuery.sizeOf(context).width < 1100);
+  });
+
+  void _openSearch() {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    if (_searchRoute != null) {
+      navigator.popUntil(
+        (route) => identical(route, _searchRoute) || route.isFirst,
+      );
+      return;
+    }
+    _search.committedQuery = '';
+    final route = MaterialPageRoute<void>(
+      settings: const RouteSettings(name: '搜索'),
+      builder: (_) => SearchScreen(desktopSession: _search),
+    );
+    _searchRoute = route;
+    navigator.push(route).whenComplete(() {
+      if (identical(_searchRoute, route)) _searchRoute = null;
     });
   }
 
@@ -61,15 +93,9 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
   }
 
   void _submit(String query) {
-    final navigator = _navigator.currentState;
-    if (navigator == null) return;
+    _openSearch();
+    _search.submit(query);
     FocusManager.instance.primaryFocus?.unfocus();
-    navigator.push(
-      MaterialPageRoute<void>(
-        settings: const RouteSettings(name: '搜索'),
-        builder: (_) => SearchScreen(initialQuery: query.trim()),
-      ),
-    );
   }
 
   @override
@@ -79,7 +105,7 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
     _playbackOpen.dispose();
     _feedSuppressed.dispose();
     _search.dispose();
-    _searchFocus.dispose();
+    _settingsSection.dispose();
     super.dispose();
   }
 
@@ -88,8 +114,10 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
     final colors = context.colors;
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
-            _searchFocus.requestFocus,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          _openSearch();
+          _search.focusNode.requestFocus();
+        },
       },
       child: Focus(
         autofocus: true,
@@ -185,6 +213,13 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
                           .copyWith(size: Size(area.maxWidth, area.maxHeight)),
                       child: DesktopScope(
                         openPrimary: _select,
+                        openSettings: _openSettings,
+                        settingsSection: _settingsSection,
+                        toggleNavigation: _toggleNavigation,
+                        openSearch: () {
+                          _openSearch();
+                          _search.focusNode.requestFocus();
+                        },
                         playbackChanged: (open, sleepTimer) {
                           if (!mounted) return;
                           if (sleepTimer) _feedSuppressed.value = true;
@@ -236,44 +271,50 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
             borderRadius: BorderRadius.circular(6),
             onTap: () => _select(i),
             child: Container(
-              height: 44,
+              height: 42,
               padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 12),
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(
-                    color: selected ? colors.brand : Colors.transparent,
-                    width: 3,
-                  ),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: compact
-                    ? MainAxisAlignment.center
-                    : MainAxisAlignment.start,
+              child: Stack(
+                alignment: Alignment.centerLeft,
                 children: [
-                  Icon(
-                    _icons[i],
-                    size: 20,
-                    color: selected ? colors.brand : colors.textSecondary,
-                  ),
-                  if (!compact) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _labels[i],
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                          color: selected
-                              ? colors.textPrimary
-                              : colors.textSecondary,
-                        ),
+                  if (selected)
+                    Container(
+                      width: 3,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: colors.brand,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                  ],
+                  Row(
+                    mainAxisAlignment: compact
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.start,
+                    children: [
+                      Icon(
+                        _icons[i],
+                        size: 20,
+                        color: selected ? colors.brand : colors.textSecondary,
+                      ),
+                      if (!compact) ...[
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _labels[i],
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: selected
+                                  ? colors.textPrimary
+                                  : colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -286,11 +327,14 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
   Widget _syncStatus() {
     final sync = ref.watch(webDavSyncProvider).value;
     final text = sync?.isConfigured == true ? 'WebDAV 已配置' : 'WebDAV 未配置';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(15, 6, 10, 0),
-      child: Text(
-        text,
-        style: TextStyle(fontSize: 11, color: context.colors.textTertiary),
+    return InkWell(
+      onTap: () => _openSettings(DesktopSettingsSection.webDav),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(15, 6, 10, 0),
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 11, color: context.colors.textTertiary),
+        ),
       ),
     );
   }
@@ -319,7 +363,7 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
             Padding(
               padding: const EdgeInsets.only(right: 22),
               child: Text(
-                _labels[_index.value],
+                '${_labels[_index.value]}${_routeLabel != null && _routeLabel != '/' ? ' / $_routeLabel' : ''}',
                 style: TextStyle(fontSize: 12, color: colors.textSecondary),
               ),
             ),
@@ -327,13 +371,15 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
             child: Align(
               alignment: Alignment.center,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
+                constraints: const BoxConstraints(maxWidth: 360),
                 child: SizedBox(
                   height: 36,
                   child: TextField(
                     key: const ValueKey('desktop-search'),
-                    controller: _search,
-                    focusNode: _searchFocus,
+                    controller: _search.controller,
+                    focusNode: _search.focusNode,
+                    onTap: _openSearch,
+                    onChanged: (_) => _openSearch(),
                     onSubmitted: _submit,
                     textInputAction: TextInputAction.search,
                     style: const TextStyle(fontSize: 12),
@@ -342,6 +388,19 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
                       filled: true,
                       fillColor: colors.surface,
                       prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      suffixIcon: Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            'Ctrl K',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: colors.textTertiary,
+                            ),
+                          ),
+                        ),
+                      ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
                       ),
@@ -363,14 +422,14 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
           IconButton(
             tooltip: '收起或展开导航',
             icon: const Icon(Icons.view_sidebar_outlined, size: 19),
-            onPressed: () => setState(() => _collapsed = !compact),
+            onPressed: _toggleNavigation,
           ),
           ValueListenableBuilder<UserProfile>(
             valueListenable: profileNotifier,
             builder: (_, profile, _) => Tooltip(
               message: '个人资料与设置',
               child: InkWell(
-                onTap: () => _select(6),
+                onTap: () => _openSettings(DesktopSettingsSection.profile),
                 borderRadius: BorderRadius.circular(18),
                 child: CircleAvatar(
                   radius: 15,
@@ -444,13 +503,14 @@ class _DesktopPagesState extends State<_DesktopPages> {
 
 class _DesktopObserver extends NavigatorObserver {
   _DesktopObserver(this.changed);
-  final VoidCallback changed;
+  final ValueChanged<Route<dynamic>?> changed;
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      changed();
+      changed(route);
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => changed();
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      changed(previousRoute);
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      changed();
+      changed(previousRoute);
 }

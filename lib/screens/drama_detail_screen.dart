@@ -26,6 +26,7 @@ import '../widgets/desktop_scope.dart';
 Future<void> openDramaDetail(BuildContext context, Drama drama) {
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
+      settings: const RouteSettings(name: '剧集详情'),
       builder: (BuildContext _) => DramaDetailScreen(drama: drama),
     ),
   );

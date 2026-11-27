@@ -167,7 +167,7 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
             ),
           );
         }
-        final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
+        final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
         final double itemExtent =
             cardWidth * 4 / 3 + dramaCardTextHeight(context);
         return GridView.builder(
@@ -175,7 +175,7 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             mainAxisSpacing: 18,
-            crossAxisSpacing: 11,
+            crossAxisSpacing: dramaGridSpacing,
             mainAxisExtent: itemExtent,
           ),
           itemCount: items.length,
@@ -192,14 +192,14 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
   }
 
   Widget _skeletonGrid(double horizontal, int columns, double contentWidth) {
-    final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
+    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         mainAxisSpacing: 18,
-        crossAxisSpacing: 11,
+        crossAxisSpacing: dramaGridSpacing,
         mainAxisExtent: itemExtent,
       ),
       itemCount: columns * 2,

@@ -478,7 +478,7 @@ class _FavoritesTab extends ConsumerWidget {
     final double horizontal = horizontalPagePadding(context);
     final double contentWidth = pageContentWidth(context);
     final int columns = dramaGridColumns(contentWidth);
-    final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
+    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final List<WatchSnapshot> favorites =
         ref.watch(favoritesProvider).value ?? const <WatchSnapshot>[];
 
@@ -497,7 +497,7 @@ class _FavoritesTab extends ConsumerWidget {
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         mainAxisSpacing: 18,
-        crossAxisSpacing: 11,
+        crossAxisSpacing: dramaGridSpacing,
         mainAxisExtent: cardWidth * 4 / 3 + dramaCardTextHeight(context),
       ),
       itemCount: favorites.length,

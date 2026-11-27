@@ -345,7 +345,7 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: dramaColumns,
                       mainAxisSpacing: 18,
-                      crossAxisSpacing: 11,
+                      crossAxisSpacing: dramaGridSpacing,
                       mainAxisExtent: dramaExtent,
                     ),
                     delegate: SliverChildBuilderDelegate(
@@ -386,7 +386,7 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                     gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: dramaColumns,
                       mainAxisSpacing: 18,
-                      crossAxisSpacing: 11,
+                      crossAxisSpacing: dramaGridSpacing,
                       mainAxisExtent: dramaExtent,
                     ),
                     delegate: SliverChildBuilderDelegate((

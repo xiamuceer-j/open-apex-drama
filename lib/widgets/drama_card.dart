@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/drama.dart';
 import '../theme/app_colors.dart';
 import 'poster_artwork.dart';
+import 'desktop_scope.dart';
 
-class DramaCard extends StatelessWidget {
+class DramaCard extends StatefulWidget {
   const DramaCard({
     super.key,
     required this.drama,
@@ -15,6 +16,16 @@ class DramaCard extends StatelessWidget {
   final Drama drama;
   final VoidCallback onTap;
   final bool showBadge;
+
+  @override
+  State<DramaCard> createState() => _DramaCardState();
+}
+
+class _DramaCardState extends State<DramaCard> {
+  bool _hovered = false;
+  bool _focused = false;
+  Drama get drama => widget.drama;
+  bool get showBadge => widget.showBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -32,23 +43,37 @@ class DramaCard extends StatelessWidget {
       child: Tooltip(
         message: '查看详情：${drama.title}',
         child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          onTap: widget.onTap,
+          onHover: (value) => setState(() => _hovered = value),
+          onFocusChange: (value) => setState(() => _focused = value),
+          borderRadius: BorderRadius.circular(isWindowsDesktop ? 8 : 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Container(
+              _PosterFrame(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  transform: Matrix4.translationValues(
+                    0,
+                    isWindowsDesktop && (_hovered || _focused) ? -3 : 0,
+                    0,
+                  ),
                   width: double.infinity,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: colors.hairline.withValues(alpha: 0.7),
-                      width: 0.8,
+                    borderRadius: BorderRadius.circular(
+                      isWindowsDesktop ? 8 : 12,
                     ),
+                    border: isWindowsDesktop
+                        ? null
+                        : Border.all(
+                            color: colors.hairline.withValues(alpha: 0.7),
+                            width: 0.8,
+                          ),
                   ),
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(
+                      isWindowsDesktop ? 8 : 12,
+                    ),
                     child: Stack(
                       fit: StackFit.expand,
                       children: <Widget>[
@@ -93,13 +118,21 @@ class DramaCard extends StatelessWidget {
               const SizedBox(height: 7),
               Text(
                 drama.title,
-                maxLines: 2,
+                maxLines:
+                    isWindowsDesktop &&
+                        MediaQuery.textScalerOf(context).scale(13) <= 16
+                    ? 1
+                    : 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: isWindowsDesktop ? 13 : 13.5,
                   height: 1.32,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
+                  fontWeight: isWindowsDesktop
+                      ? FontWeight.w400
+                      : FontWeight.w600,
+                  color: isWindowsDesktop && (_hovered || _focused)
+                      ? colors.brand
+                      : colors.textPrimary,
                 ),
               ),
               const SizedBox(height: 2),
@@ -119,6 +152,15 @@ class DramaCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PosterFrame extends StatelessWidget {
+  const _PosterFrame({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => isWindowsDesktop
+      ? AspectRatio(aspectRatio: 3 / 4, child: child)
+      : Expanded(child: child);
 }
 
 class _Tag extends StatelessWidget {
