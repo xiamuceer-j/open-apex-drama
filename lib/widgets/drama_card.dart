@@ -31,7 +31,12 @@ class _DramaCardState extends State<DramaCard> {
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
     // 真实数据可能没有评分（rating<=0）与在追数（viewers 为空），此时隐藏。
-    final String metaLine = drama.rating > 0
+    final String metaLine = isWindowsDesktop
+        ? {
+            drama.category,
+            ...drama.tags,
+          }.where((t) => t.isNotEmpty).take(2).join(' · ')
+        : drama.rating > 0
         ? '${drama.ratingLabel}分 · ${drama.category}'
         : drama.category;
     return Semantics(

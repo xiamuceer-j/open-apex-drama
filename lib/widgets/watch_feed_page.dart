@@ -67,7 +67,7 @@ class WatchFeedPage extends StatelessWidget {
             ),
             Offstage(
               offstage: !wide,
-              child: SizedBox(width: 300, child: _desktopInfo(context)),
+              child: SizedBox(width: 280, child: _desktopInfo(context)),
             ),
           ],
         );
@@ -81,14 +81,12 @@ class WatchFeedPage extends StatelessWidget {
       return Container(
         key: const ValueKey('desktop-feed-info'),
         color: const Color(0xFF20232B),
-        child: ListView(
-          padding: const EdgeInsets.all(26),
+        child: _CenteredFeedInfo(
           children: [
-            const SizedBox(height: 40),
             Text(
               drama.title,
               style: const TextStyle(
-                fontSize: 24,
+                fontSize: 22,
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
               ),
@@ -122,14 +120,6 @@ class WatchFeedPage extends StatelessWidget {
               icon: const Icon(Icons.play_arrow),
               label: const Text('看全集'),
             ),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () => ref
-                  .read(favoritesProvider.notifier)
-                  .toggleFavorite(snapshotFromDrama(drama)),
-              icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
-              label: Text(favorite ? '已收藏' : '收藏'),
-            ),
             const SizedBox(height: 28),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -142,7 +132,16 @@ class WatchFeedPage extends StatelessWidget {
                     color: Colors.white70,
                   ),
                 ),
-                const SizedBox(width: 24),
+                IconButton(
+                  tooltip: favorite ? '取消收藏' : '收藏',
+                  onPressed: () => ref
+                      .read(favoritesProvider.notifier)
+                      .toggleFavorite(snapshotFromDrama(drama)),
+                  icon: Icon(
+                    favorite ? Icons.favorite : Icons.favorite_border,
+                    color: favorite ? context.colors.brand : Colors.white70,
+                  ),
+                ),
                 IconButton(
                   tooltip: '下一部',
                   onPressed: isLast ? null : onNext,
@@ -341,4 +340,25 @@ class WatchFeedPage extends StatelessWidget {
       ],
     );
   }
+}
+
+class _CenteredFeedInfo extends StatelessWidget {
+  const _CenteredFeedInfo({required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => SingleChildScrollView(
+      padding: const EdgeInsets.all(26),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: (box.maxHeight - 52).clamp(0, double.infinity),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    ),
+  );
 }

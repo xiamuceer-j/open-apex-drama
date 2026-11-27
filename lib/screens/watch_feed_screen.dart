@@ -14,6 +14,10 @@ import '../player/video_output.dart';
 import '../providers/data_providers.dart';
 import '../theme/app_colors.dart';
 import '../widgets/watch_feed_page.dart';
+import '../widgets/desktop_scope.dart';
+import '../widgets/page_header.dart';
+import '../widgets/page_layout.dart';
+import 'drama_detail_screen.dart';
 import 'player_screen.dart';
 
 /// 「看剧」Tab：全屏竖向推荐流，当前剧自动播放，下一部提前预加载。
@@ -89,6 +93,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   bool _muted = false;
   bool _scheduledCurrent = false;
   bool _autoplayAllowed = false;
+  bool _browsingDetails = false;
+  bool get _active => widget.active && !_browsingDetails;
 
   /// 解析失败的剧不再每帧重试，避免降级数据刷爆接口；用户点画面可手动重试。
   final Set<String> _failed = <String>{};
@@ -105,7 +111,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   @override
   void didUpdateWidget(covariant WatchFeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
+    if (_active && !oldWidget.active) {
       final Drama? drama = _currentDrama();
       if (drama != null) {
         _failed.remove(drama.id);
@@ -132,7 +138,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   void _scheduleEnsureCurrent() {
-    if (!widget.active ||
+    if (!_active ||
         !_autoplayAllowed ||
         _feed.isEmpty ||
         _loading ||
@@ -146,7 +152,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     _scheduledCurrent = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduledCurrent = false;
-      if (!mounted || !widget.active) {
+      if (!mounted || !_active) {
         return;
       }
       unawaited(_ensureCurrent(drama));
@@ -154,7 +160,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   Future<void> _ensureCurrent(Drama drama) async {
-    if (!widget.active || !_autoplayAllowed || _failed.contains(drama.id)) {
+    if (!_active || !_autoplayAllowed || _failed.contains(drama.id)) {
       return;
     }
     if (_current?.dramaId == drama.id && _current!.ready) {
@@ -178,7 +184,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     await oldNext?.dispose();
 
     final _FeedMedia? media = await _prepareMedia(drama);
-    if (!mounted || token != _loadToken || !widget.active) {
+    if (!mounted || token != _loadToken || !_active) {
       await media?.dispose();
       return;
     }
@@ -198,7 +204,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       setState(() {});
     }
     final bool ok = await _openMedia(media, autoplay: true, token: token);
-    if (!mounted || token != _loadToken || !widget.active) {
+    if (!mounted || token != _loadToken || !_active) {
       if (identical(_current, media)) _current = null;
       await media.dispose();
       return;
@@ -221,7 +227,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   Future<void> _preloadNext() async {
-    if (!widget.active || !_autoplayAllowed || _loading) {
+    if (!_active || !_autoplayAllowed || _loading) {
       return;
     }
     final int nextIndex = _index + 1;
@@ -239,7 +245,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
     final int token = _loadToken;
     final _FeedMedia? media = await _prepareMedia(next);
-    if (!mounted || token != _loadToken || !widget.active) {
+    if (!mounted || token != _loadToken || !_active) {
       await media?.dispose();
       return;
     }
@@ -253,7 +259,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       setState(() {});
     }
     final bool ok = await _openMedia(media, autoplay: false, token: token);
-    if (!mounted || token != _loadToken || !widget.active) {
+    if (!mounted || token != _loadToken || !_active) {
       if (identical(_next, media)) _next = null;
       await media.dispose();
       return;
@@ -354,7 +360,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }) async {
     bool current() =>
         mounted &&
-        widget.active &&
+        _active &&
         token == _loadToken &&
         identical(autoplay ? _current : _next, media);
     try {
@@ -401,7 +407,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   void _onPageChanged(int index) {
     setState(() => _index = index);
-    if (!widget.active) {
+    if (!_active) {
       return;
     }
     // 接近列表尾部时自动取下一页推荐，形成无限刷。
@@ -451,6 +457,25 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   Future<void> _openFull(Drama drama) async {
+    if (isWindowsDesktop) {
+      if (_browsingDetails) return;
+      _browsingDetails = true;
+      _loadToken++;
+      _loading = false;
+      await _current?.player.pause();
+      final preload = _next;
+      _next = null;
+      unawaited(preload?.dispose());
+      if (!mounted) return;
+      await openDramaDetail(context, drama);
+      if (!mounted) return;
+      _browsingDetails = false;
+      if (_active) {
+        final current = _currentDrama();
+        if (current != null) unawaited(_ensureCurrent(current));
+      }
+      return;
+    }
     // 真实 feed 的 Drama.episodes 常为 0；用已解析到的分集数补齐，
     // 否则 openPlayer 会把它当成未开播直接拦截。
     int count = _current?.episodeCount ?? 0;
@@ -460,7 +485,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         final episodes = await ref
             .read(playbackRepositoryProvider)
             .episodes(drama.id);
-        if (!mounted || !widget.active) return;
+        if (!mounted || !_active) return;
         final first = episodes.where((e) => e.playable).firstOrNull;
         if (first == null) {
           ScaffoldMessenger.of(context)
@@ -493,10 +518,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       environment: widget.environment,
     );
     // 定时关闭退出的不恢复信息流：否则「已停止播放」的提示下面还在出声。
-    if (!closedBySleepTimer &&
-        mounted &&
-        widget.active &&
-        _current?.ready == true) {
+    if (!closedBySleepTimer && mounted && _active && _current?.ready == true) {
       unawaited(_current?.player.play());
     }
   }
@@ -596,7 +618,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
     _scheduleEnsureCurrent();
 
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final content = AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.light,
@@ -655,17 +677,18 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
                   height: 44,
                   child: Stack(
                     children: <Widget>[
-                      const Center(
-                        child: Text(
-                          '推荐',
-                          style: TextStyle(
-                            fontSize: 18,
-                            height: 1.2,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                      if (!isWindowsDesktop)
+                        const Center(
+                          child: Text(
+                            '推荐',
+                            style: TextStyle(
+                              fontSize: 18,
+                              height: 1.2,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
-                      ),
                       Positioned(
                         right: 4,
                         top: 0,
@@ -704,6 +727,27 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
           ],
         ),
       ),
+    );
+    if (!isWindowsDesktop) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PageHeader(title: '随心看', subtitle: '随手发现一部好剧，喜欢就加入片库'),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalPagePadding(context),
+              18,
+              horizontalPagePadding(context),
+              30,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: content,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

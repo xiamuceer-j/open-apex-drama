@@ -10,12 +10,14 @@ class SectionHeader extends StatelessWidget {
     this.trailing,
     this.trailingIcon,
     this.onTrailingTap,
+    this.besideTitle,
   });
 
   final String title;
   final String? trailing;
   final IconData? trailingIcon;
   final VoidCallback? onTrailingTap;
+  final Widget? besideTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +60,7 @@ class SectionHeader extends StatelessWidget {
             color: colors.textPrimary,
           ),
         ),
+        if (besideTitle != null) ...[const SizedBox(width: 14), besideTitle!],
         const Spacer(),
         if (trailingWidget != null)
           if (onTrailingTap != null)

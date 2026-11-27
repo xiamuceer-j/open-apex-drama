@@ -270,9 +270,8 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
           child: InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: () => _select(i),
-            child: Container(
+            child: SizedBox(
               height: 42,
-              padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 12),
               child: Stack(
                 alignment: Alignment.centerLeft,
                 children: [
@@ -285,35 +284,38 @@ class _DesktopAppShellState extends ConsumerState<DesktopAppShell> {
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
-                  Row(
-                    mainAxisAlignment: compact
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.start,
-                    children: [
-                      Icon(
-                        _icons[i],
-                        size: 20,
-                        color: selected ? colors.brand : colors.textSecondary,
-                      ),
-                      if (!compact) ...[
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            _labels[i],
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: selected
-                                  ? colors.textPrimary
-                                  : colors.textSecondary,
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 16),
+                    child: Row(
+                      mainAxisAlignment: compact
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.start,
+                      children: [
+                        Icon(
+                          _icons[i],
+                          size: 20,
+                          color: selected ? colors.brand : colors.textSecondary,
+                        ),
+                        if (!compact) ...[
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _labels[i],
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: selected
+                                    ? colors.textPrimary
+                                    : colors.textSecondary,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ],
               ),

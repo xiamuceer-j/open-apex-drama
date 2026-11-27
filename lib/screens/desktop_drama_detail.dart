@@ -12,6 +12,7 @@ import '../theme/app_colors.dart';
 import '../widgets/drama_card.dart';
 import '../widgets/episode_button.dart';
 import '../widgets/page_header.dart';
+import '../widgets/desktop_scope.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/poster_artwork.dart';
 import 'drama_detail_screen.dart';
@@ -28,6 +29,19 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
   String? _selectedSeason;
   bool _expandedDescription = false;
   bool _allEpisodes = false;
+
+  Widget _tag(String label) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: context.colors.surfaceMuted,
+      border: Border.all(color: context.colors.hairline),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(fontSize: 11, color: context.colors.textSecondary),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +102,7 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
       children: [
         Text(
           drama.title,
-          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+          style: const TextStyle(fontSize: 29, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 12),
         Wrap(
@@ -99,14 +113,8 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
               ...drama.tags,
               drama.category,
             }.where((t) => t.isNotEmpty))
-              Chip(label: Text(tag, style: const TextStyle(fontSize: 11))),
-            if (activeDrama.episodes > 0)
-              Chip(
-                label: Text(
-                  '全 ${activeDrama.episodes} 集',
-                  style: const TextStyle(fontSize: 11),
-                ),
-              ),
+              _tag(tag),
+            if (activeDrama.episodes > 0) _tag('全 ${activeDrama.episodes} 集'),
           ],
         ),
         if (drama.description.isNotEmpty) ...[
@@ -121,14 +129,15 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
               color: colors.textSecondary,
             ),
           ),
-          TextButton(
-            onPressed: () =>
-                setState(() => _expandedDescription = !_expandedDescription),
-            child: Text(
-              _expandedDescription ? '收起简介' : '展开简介',
-              style: const TextStyle(fontSize: 11),
+          if (drama.description.length > 100)
+            TextButton(
+              onPressed: () =>
+                  setState(() => _expandedDescription = !_expandedDescription),
+              child: Text(
+                _expandedDescription ? '收起简介' : '展开简介',
+                style: const TextStyle(fontSize: 11),
+              ),
             ),
-          ),
         ],
         if (record != null)
           Padding(
@@ -168,14 +177,15 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
       backgroundColor: colors.page,
       body: Column(
         children: [
-          const PageHeader(title: '剧集详情'),
+          if (DesktopScope.maybeOf(context) == null)
+            const PageHeader(title: '剧集详情'),
           Expanded(
             child: LayoutBuilder(
               builder: (context, bounds) {
                 final horizontal = horizontalPagePadding(context);
                 final width = bounds.maxWidth - horizontal * 2;
                 return SingleChildScrollView(
-                  padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 32),
+                  padding: EdgeInsets.fromLTRB(horizontal, 27, horizontal, 35),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -212,7 +222,8 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                         ),
                       const SizedBox(height: 26),
                       Container(
-                        padding: const EdgeInsets.all(18),
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
                         decoration: BoxDecoration(
                           color: colors.surface,
                           border: Border.all(color: colors.hairline),
@@ -252,6 +263,30 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                 ),
                               ),
                             const SizedBox(height: 16),
+                            if (episodes.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Wrap(
+                                  spacing: 18,
+                                  runSpacing: 6,
+                                  children: [
+                                    Text(
+                                      '${episodes.first.number}–${(_allEpisodes ? episodes : episodes.take(30)).last.number} 集 · 共 $total 集',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: colors.textSecondary,
+                                      ),
+                                    ),
+                                    Text(
+                                      '当前第 $resume 集',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: colors.brand,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             if (episodesAsync.isLoading)
                               const LinearProgressIndicator()
                             else if (episodesAsync.hasError)
@@ -269,9 +304,9 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                             else
                               LayoutBuilder(
                                 builder: (context, box) {
-                                  final columns = (box.maxWidth / 66)
+                                  final columns = (box.maxWidth / 80)
                                       .floor()
-                                      .clamp(4, 12);
+                                      .clamp(4, 10);
                                   final buttonWidth =
                                       (box.maxWidth - (columns - 1) * 8) /
                                       columns;

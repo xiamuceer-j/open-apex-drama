@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 class EpisodeButton extends StatelessWidget {
   const EpisodeButton({
@@ -37,19 +38,36 @@ class EpisodeButton extends StatelessWidget {
           child: SizedBox(
             width: width,
             height: 40,
-            child: Center(
-              child: Text(
-                '$number',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: !enabled
-                      ? colors.textTertiary
-                      : selected
-                      ? colors.accentText
-                      : colors.textSecondary,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Text(
+                  isWindowsDesktop
+                      ? number.toString().padLeft(2, '0')
+                      : '$number',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: !enabled
+                        ? colors.textTertiary
+                        : selected
+                        ? colors.accentText
+                        : colors.textSecondary,
+                  ),
                 ),
-              ),
+                if (selected)
+                  Positioned(
+                    bottom: 5,
+                    child: Container(
+                      width: 14,
+                      height: 2,
+                      decoration: BoxDecoration(
+                        color: colors.brand,
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

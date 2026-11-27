@@ -13,6 +13,7 @@ import '../widgets/drama_card.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/desktop_scope.dart';
+import '../widgets/continue_watching_row.dart';
 import '../widgets/poster_artwork.dart';
 import '../widgets/section_header.dart';
 import '../widgets/underline_tabs.dart';
@@ -49,7 +50,12 @@ class FollowingScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 2),
+              padding: EdgeInsets.fromLTRB(
+                horizontal,
+                isWindowsDesktop ? 27 : 12,
+                horizontal,
+                2,
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
@@ -60,9 +66,11 @@ class FollowingScreen extends StatelessWidget {
                         Text(
                           isWindowsDesktop ? '我的片库' : '追剧',
                           style: TextStyle(
-                            fontSize: 26,
+                            fontSize: isWindowsDesktop ? 25 : 26,
                             height: 1.2,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: isWindowsDesktop
+                                ? FontWeight.w600
+                                : FontWeight.w800,
                             letterSpacing: 0.2,
                             color: colors.textPrimary,
                           ),
@@ -117,6 +125,14 @@ class _SyncHeaderActions extends ConsumerWidget {
     final AppColors colors = context.colors;
     final WebDavSyncState? state = ref.watch(webDavSyncProvider).value;
     final bool syncing = state?.syncing ?? false;
+
+    if (isWindowsDesktop) {
+      return OutlinedButton.icon(
+        onPressed: () => openWebDavSync(context),
+        icon: const Icon(Icons.cloud_sync_outlined, size: 17),
+        label: const Text('云同步'),
+      );
+    }
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -207,6 +223,13 @@ class _ContinueTab extends ConsumerWidget {
           title: '还没有正在追的剧',
           message: '点开一集短剧，播放进度会自动保存到这里',
         ),
+      );
+    }
+
+    if (isWindowsDesktop) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(horizontal, 22, horizontal, 28),
+        children: const [ContinueWatchingRow(showAll: true)],
       );
     }
 
@@ -478,7 +501,8 @@ class _FavoritesTab extends ConsumerWidget {
     final double horizontal = horizontalPagePadding(context);
     final double contentWidth = pageContentWidth(context);
     final int columns = dramaGridColumns(contentWidth);
-    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
+    final double cardWidth =
+        (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final List<WatchSnapshot> favorites =
         ref.watch(favoritesProvider).value ?? const <WatchSnapshot>[];
 

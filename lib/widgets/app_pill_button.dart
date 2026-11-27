@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 enum AppButtonTone { primary, tonal, white, gold, dark }
 
@@ -36,6 +37,36 @@ class AppPillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
+    if (isWindowsDesktop && tone == AppButtonTone.primary) {
+      final button = FilledButton(
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          minimumSize: Size(0, height),
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(radius ?? 6),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: fontSize + 3),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: fontSize),
+              ),
+            ),
+          ],
+        ),
+      );
+      return expand ? SizedBox(width: double.infinity, child: button) : button;
+    }
     final double effectiveRadius = radius ?? height / 2;
 
     late final Color foreground;

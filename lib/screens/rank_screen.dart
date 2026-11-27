@@ -74,7 +74,7 @@ class _RankScreenState extends ConsumerState<RankScreen> {
       body: AmbientGlow(
         child: Column(
           children: <Widget>[
-            const PageHeader(title: '榜单'),
+            PageHeader(title: isWindowsDesktop ? '排行榜' : '榜单'),
             Expanded(
               child: SafeArea(
                 top: false,
@@ -90,7 +90,7 @@ class _RankScreenState extends ConsumerState<RankScreen> {
                           2,
                         ),
                         child: Text(
-                          '全站热播 · 每小时更新',
+                          '发现大家正在追的热门短剧',
                           style: TextStyle(
                             fontSize: 12,
                             height: 1.3,
@@ -190,7 +190,7 @@ class _RankScreenState extends ConsumerState<RankScreen> {
 
     return <Widget>[
       SliverPadding(
-        padding: EdgeInsets.fromLTRB(horizontal, 6, horizontal, 0),
+        padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 0),
         sliver: SliverList(
           delegate: SliverChildBuilderDelegate((
             BuildContext context,
@@ -225,7 +225,7 @@ class _RankScreenState extends ConsumerState<RankScreen> {
           padding: EdgeInsets.fromLTRB(horizontal, 18, horizontal, 24),
           child: Center(
             child: Text(
-              '榜单每日 00:00 更新 · 数据来自全站播放热度',
+              '排名与热度以片源提供的数据为准',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 10.5,
@@ -355,6 +355,7 @@ class _RankRow extends StatelessWidget {
   int get _rank => entry.rank;
 
   Color _rankColor(AppColors colors) {
+    if (isWindowsDesktop && _rank <= 3) return colors.rankGold;
     if (_rank == 1) {
       return colors.brand;
     }
@@ -373,21 +374,32 @@ class _RankRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Container(
+          decoration: isWindowsDesktop
+              ? BoxDecoration(
+                  color: colors.surface,
+                  border: Border.all(color: colors.hairline),
+                  borderRadius: BorderRadius.circular(8),
+                )
+              : null,
+          padding: isWindowsDesktop
+              ? const EdgeInsets.all(15)
+              : const EdgeInsets.symmetric(vertical: 9),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               SizedBox(
-                width: 34,
+                width: isWindowsDesktop ? 28 : 34,
                 child: Text(
                   '$_rank',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: _rank <= 3 ? 24 : 20,
+                    fontSize: isWindowsDesktop ? 23 : (_rank <= 3 ? 24 : 20),
                     height: 1,
                     fontWeight: FontWeight.w800,
-                    fontStyle: FontStyle.italic,
+                    fontStyle: isWindowsDesktop
+                        ? FontStyle.normal
+                        : FontStyle.italic,
                     color: _rankColor(colors),
                     letterSpacing: -0.5,
                   ),
@@ -395,8 +407,8 @@ class _RankRow extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Container(
-                width: 62,
-                height: 84,
+                width: isWindowsDesktop ? 58 : 62,
+                height: isWindowsDesktop ? 78 : 84,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
@@ -423,7 +435,7 @@ class _RankRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: isWindowsDesktop ? 13 : 15,
                         height: 1.3,
                         fontWeight: FontWeight.w600,
                         color: colors.textPrimary,
@@ -481,8 +493,10 @@ class _RankRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Icon(
-                Icons.play_circle_outline_rounded,
-                size: 24,
+                isWindowsDesktop
+                    ? Icons.chevron_right
+                    : Icons.play_circle_outline_rounded,
+                size: isWindowsDesktop ? 20 : 24,
                 color: colors.textTertiary,
               ),
             ],

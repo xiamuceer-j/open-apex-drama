@@ -210,7 +210,7 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     final double contentWidth = pageContentWidth(context);
     final int dramaColumns = dramaGridColumns(contentWidth);
     final double dramaWidth =
-        (contentWidth - (dramaColumns - 1) * 11) / dramaColumns;
+        (contentWidth - (dramaColumns - 1) * dramaGridSpacing) / dramaColumns;
     final double dramaExtent =
         dramaWidth * 4 / 3 + dramaCardTextHeight(context);
 
@@ -239,7 +239,12 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
           slivers: <Widget>[
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal - 8, 0),
+                padding: EdgeInsets.fromLTRB(
+                  horizontal,
+                  isWindowsDesktop ? 27 : 12,
+                  horizontal - 8,
+                  0,
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
@@ -250,9 +255,11 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                           Text(
                             isWindowsDesktop ? '剧库' : '分类',
                             style: TextStyle(
-                              fontSize: 26,
+                              fontSize: isWindowsDesktop ? 25 : 26,
                               height: 1.2,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: isWindowsDesktop
+                                  ? FontWeight.w600
+                                  : FontWeight.w800,
                               letterSpacing: 0.2,
                               color: colors.textPrimary,
                             ),
@@ -269,14 +276,15 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                         ],
                       ),
                     ),
-                    AppIconButton(
-                      icon: Icons.search_rounded,
-                      tooltip: '搜索',
-                      onPressed: _onSearch,
-                      size: 38,
-                      iconSize: 22,
-                      plain: true,
-                    ),
+                    if (!isWindowsDesktop)
+                      AppIconButton(
+                        icon: Icons.search_rounded,
+                        tooltip: '搜索',
+                        onPressed: _onSearch,
+                        size: 38,
+                        iconSize: 22,
+                        plain: true,
+                      ),
                   ],
                 ),
               ),
@@ -284,7 +292,18 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
             SliverPadding(
               padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 0),
               sliver: SliverToBoxAdapter(
-                child: _buildPanel(context, panelAsync),
+                child: isWindowsDesktop
+                    ? Container(
+                        key: const ValueKey('desktop-filter-panel'),
+                        padding: const EdgeInsets.fromLTRB(18, 15, 18, 6),
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          border: Border.all(color: colors.hairline),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: _buildPanel(context, panelAsync),
+                      )
+                    : _buildPanel(context, panelAsync),
               ),
             ),
             // 全部与筛选共用同一剧集网格（数据源已统一）。
@@ -443,7 +462,8 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
             : rows
                   .where(
                     (FilterGroupData group) =>
-                        group == rows.first || _hasSelection(group),
+                        rows.indexOf(group) < (isWindowsDesktop ? 2 : 1) ||
+                        _hasSelection(group),
                   )
                   .toList();
         return Column(
@@ -452,6 +472,14 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
               Builder(
                 builder: (BuildContext context) {
                   final List<(String, String)> options = _optionsFor(group);
+                  final chips = [
+                    for (int i = 0; i < options.length; i++)
+                      SoftChip(
+                        label: options[i].$1,
+                        selected: _isSelected(group, options, i),
+                        onTap: () => _toggle(group, options, i),
+                      ),
+                  ];
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 9),
                     child: Row(
@@ -472,31 +500,40 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: <Widget>[
-                                for (int i = 0; i < options.length; i++)
-                                  Padding(
-                                    padding: EdgeInsets.only(
-                                      right: i == options.length - 1 ? 0 : 8,
-                                    ),
-                                    child: SoftChip(
-                                      label: options[i].$1,
-                                      selected: _isSelected(group, options, i),
-                                      onTap: () => _toggle(group, options, i),
-                                    ),
+                          child: isWindowsDesktop
+                              ? Wrap(spacing: 8, runSpacing: 8, children: chips)
+                              : SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: <Widget>[
+                                      for (int i = 0; i < options.length; i++)
+                                        Padding(
+                                          padding: EdgeInsets.only(
+                                            right: i == options.length - 1
+                                                ? 0
+                                                : 8,
+                                          ),
+                                          child: SoftChip(
+                                            label: options[i].$1,
+                                            selected: _isSelected(
+                                              group,
+                                              options,
+                                              i,
+                                            ),
+                                            onTap: () =>
+                                                _toggle(group, options, i),
+                                          ),
+                                        ),
+                                    ],
                                   ),
-                              ],
-                            ),
-                          ),
+                                ),
                         ),
                       ],
                     ),
                   );
                 },
               ),
-            if (rows.length > 1)
+            if (rows.length > (isWindowsDesktop ? 2 : 1))
               Align(
                 alignment: Alignment.centerLeft,
                 child: GestureDetector(

@@ -104,7 +104,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final double horizontal = horizontalPagePadding(context);
     final double contentWidth = pageContentWidth(context);
     final int columns = dramaGridColumns(contentWidth);
-    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
+    final double cardWidth =
+        (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     final AsyncValue<HomeFeed> feedAsync = _feedAsync;
     // 「换一换」轮转后的展示列表；推荐网格与轮播共用，否则桌面端点了没反应。
@@ -164,22 +165,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(horizontal, 6, horizontal - 8, 0),
-                child: _HomeTopBar(
-                  selectedIndex: _tabIndex,
-                  onSelect: (int index) => setState(() {
-                    _tabIndex = index;
-                    // 换频道回到该频道第一页，避免沿用上一个频道的游标。
-                    _cursor = '';
-                    _rotation = 0;
-                  }),
-                  onSearch: _onSearch,
-                  onRank: _openRank,
+            if (!isWindowsDesktop)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontal,
+                    6,
+                    horizontal - 8,
+                    0,
+                  ),
+                  child: _HomeTopBar(
+                    selectedIndex: _tabIndex,
+                    onSelect: (int index) => setState(() {
+                      _tabIndex = index;
+                      // 换频道回到该频道第一页，避免沿用上一个频道的游标。
+                      _cursor = '';
+                      _rotation = 0;
+                    }),
+                    onSearch: _onSearch,
+                    onRank: _openRank,
+                  ),
                 ),
               ),
-            ),
             if (feedValue != null && feedValue.isFallback)
               SliverToBoxAdapter(
                 child: Padding(
@@ -210,6 +217,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 padding: EdgeInsets.fromLTRB(horizontal, 24, horizontal, 12),
                 child: SectionHeader(
                   title: '为你推荐',
+                  besideTitle: isWindowsDesktop
+                      ? PopupMenuButton<int>(
+                          tooltip: '推荐频道',
+                          initialValue: _tabIndex,
+                          itemBuilder: (_) => [
+                            for (int i = 0; i < _tabs.length; i++)
+                              PopupMenuItem(value: i, child: Text(_tabs[i])),
+                          ],
+                          onSelected: (index) => setState(() {
+                            _tabIndex = index;
+                            _cursor = '';
+                            _rotation = 0;
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _tabs[_tabIndex],
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.colors.textSecondary,
+                                  ),
+                                ),
+                                const Icon(Icons.expand_more, size: 16),
+                              ],
+                            ),
+                          ),
+                        )
+                      : null,
                   trailing: '换一换',
                   trailingIcon: Icons.refresh_rounded,
                   onTrailingTap: _shuffleFeed,
@@ -242,17 +280,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     crossAxisSpacing: dramaGridSpacing,
                     mainAxisExtent: itemExtent,
                   ),
-                  delegate: SliverChildBuilderDelegate((
-                    BuildContext context,
-                    int index,
-                  ) {
-                    final Drama drama = feed[index];
-                    return DramaCard(
-                      drama: drama,
-                      key: ValueKey(drama.id),
-                      onTap: () => openDramaDetail(context, drama),
-                    );
-                  }, childCount: feed.length),
+                  delegate: SliverChildBuilderDelegate(
+                    (BuildContext context, int index) {
+                      final Drama drama = feed[index];
+                      return DramaCard(
+                        drama: drama,
+                        key: ValueKey(drama.id),
+                        onTap: () => openDramaDetail(context, drama),
+                      );
+                    },
+                    childCount: isWindowsDesktop
+                        ? math.min(columns, feed.length)
+                        : feed.length,
+                  ),
                 ),
               ),
             SliverToBoxAdapter(
@@ -266,15 +306,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
             SliverToBoxAdapter(
-              child: SizedBox(
-                height: 198,
-                child: _RecentUpdatesRow(horizontal: horizontal),
-              ),
+              child: isWindowsDesktop
+                  ? _DesktopRecentUpdates(horizontal: horizontal)
+                  : SizedBox(
+                      height: 198,
+                      child: _RecentUpdatesRow(horizontal: horizontal),
+                    ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 26)),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DesktopRecentUpdates extends ConsumerWidget {
+  const _DesktopRecentUpdates({required this.horizontal});
+  final double horizontal;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final width = pageContentWidth(context);
+    final columns = dramaGridColumns(width);
+    final cardWidth = (width - (columns - 1) * dramaGridSpacing) / columns;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: horizontal),
+      child: ref
+          .watch(newReleasesProvider(''))
+          .when(
+            loading: () => const LinearProgressIndicator(),
+            error: (_, _) => TextButton.icon(
+              onPressed: () => ref.invalidate(newReleasesProvider('')),
+              icon: const Icon(Icons.refresh),
+              label: const Text('更新加载失败，重试'),
+            ),
+            data: (items) => items.isEmpty
+                ? const Text('暂无更新')
+                : GridView.builder(
+                    key: const ValueKey('desktop-recent-grid'),
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      crossAxisSpacing: dramaGridSpacing,
+                      mainAxisSpacing: 19,
+                      mainAxisExtent:
+                          cardWidth * 4 / 3 + dramaCardTextHeight(context),
+                    ),
+                    itemCount: math.min(columns, items.length),
+                    itemBuilder: (_, i) => DramaCard(
+                      drama: items[i],
+                      onTap: () => openDramaDetail(context, items[i]),
+                    ),
+                  ),
+          ),
     );
   }
 }

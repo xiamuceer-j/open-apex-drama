@@ -23,13 +23,13 @@ import 'player_screen.dart';
 import 'desktop_drama_detail.dart';
 import '../widgets/desktop_scope.dart';
 
-Future<void> openDramaDetail(BuildContext context, Drama drama) {
-  return Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      settings: const RouteSettings(name: '剧集详情'),
-      builder: (BuildContext _) => DramaDetailScreen(drama: drama),
-    ),
+Future<void> openDramaDetail(BuildContext context, Drama drama) async {
+  final route = MaterialPageRoute<void>(
+    settings: const RouteSettings(name: '剧集详情'),
+    builder: (BuildContext _) => DramaDetailScreen(drama: drama),
   );
+  await Navigator.of(context).push(route);
+  if (isWindowsDesktop) await route.completed;
 }
 
 class DramaDetailScreen extends ConsumerStatefulWidget {

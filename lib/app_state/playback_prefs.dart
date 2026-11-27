@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 换剧、切集、重启应用都沿用同一个值。模式与 appearance.dart /
 /// profile.dart 一致——全局 ValueNotifier + 启动加载 + 写入即通知。
 final ValueNotifier<double> playbackRateNotifier = ValueNotifier<double>(1.0);
+final ValueNotifier<bool> windowsAutoPlayNotifier = ValueNotifier<bool>(true);
+const String _kAutoPlayKey = 'playback.windowsAutoPlay.v1';
 
 const String _kRateKey = 'playback.rate.v1';
 
@@ -20,12 +22,23 @@ const double kDefaultPlaybackRate = 1.0;
 Future<void> loadPlaybackPrefs() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    windowsAutoPlayNotifier.value = prefs.getBool(_kAutoPlayKey) ?? true;
     final double? rate = prefs.getDouble(_kRateKey);
     if (rate != null && rate > 0) {
       playbackRateNotifier.value = rate;
     }
   } catch (_) {
     playbackRateNotifier.value = kDefaultPlaybackRate;
+  }
+}
+
+Future<void> saveWindowsAutoPlay(bool enabled) async {
+  windowsAutoPlayNotifier.value = enabled;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kAutoPlayKey, enabled);
+  } catch (_) {
+    /* Keep the current session preference if storage fails. */
   }
 }
 

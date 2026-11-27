@@ -9,10 +9,11 @@ import 'poster_artwork.dart';
 
 /// Compact resume cards backed by saved progress, never sample progress.
 class ContinueWatchingRow extends ConsumerWidget {
-  const ContinueWatchingRow({super.key});
+  const ContinueWatchingRow({super.key, this.showAll = false});
+  final bool showAll;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final entries = ref.watch(continueWatchingProvider).take(3).toList();
+    final entries = ref.watch(continueWatchingProvider);
     if (entries.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(
       builder: (context, bounds) {
@@ -22,7 +23,7 @@ class ContinueWatchingRow extends ConsumerWidget {
           spacing: 14,
           runSpacing: 14,
           children: [
-            for (final entry in entries.take(columns))
+            for (final entry in showAll ? entries : entries.take(columns))
               SizedBox(
                 width: width,
                 child: _ResumeCard(entry: entry),
@@ -61,8 +62,8 @@ class _ResumeCard extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: 54,
-                height: 74,
+                width: 60,
+                height: 80,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(5),
                   child: PosterArtwork(drama: entry.toDrama()),

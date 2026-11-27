@@ -177,6 +177,7 @@ class _DesktopSettingsState extends State<DesktopSettings> {
       listenable: Listenable.merge([
         appearanceMode,
         playbackRateNotifier,
+        windowsAutoPlayNotifier,
         danmakuEnabledNotifier,
         profileNotifier,
       ]),
@@ -223,6 +224,15 @@ class _DesktopSettingsState extends State<DesktopSettings> {
             ]),
           if (_group == 1) ...[
             _card([
+              _row(
+                '自动连播下一集',
+                '本集结束后自动继续播放，并提前准备下一集。',
+                Switch(
+                  key: const ValueKey('desktop-autoplay-setting'),
+                  value: windowsAutoPlayNotifier.value,
+                  onChanged: saveWindowsAutoPlay,
+                ),
+              ),
               _row(
                 '默认播放倍速',
                 '跨剧集记忆，支持 WebDAV 同步。',
@@ -338,7 +348,7 @@ class _DesktopSettingsState extends State<DesktopSettings> {
     backgroundColor: context.colors.page,
     body: Column(
       children: [
-        const PageHeader(title: '设置'),
+        const PageHeader(title: '设置', subtitle: '让 ApexDrama 更符合你的观看习惯'),
         Expanded(
           child: LayoutBuilder(
             builder: (context, box) {

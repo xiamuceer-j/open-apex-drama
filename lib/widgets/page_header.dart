@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 import 'desktop_scope.dart';
+import 'page_layout.dart';
 
 class PageHeader extends StatelessWidget {
   const PageHeader({
@@ -10,29 +11,51 @@ class PageHeader extends StatelessWidget {
     this.trailing,
     this.showBack = true,
     this.onBack,
+    this.subtitle,
   });
 
   final String title;
   final Widget? trailing;
   final bool showBack;
   final VoidCallback? onBack;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
     if (DesktopScope.maybeOf(context) != null) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
+        padding: EdgeInsets.fromLTRB(
+          horizontalPagePadding(context),
+          27,
+          horizontalPagePadding(context),
+          8,
+        ),
         child: Row(
           children: [
             Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: 25,
-                  fontWeight: FontWeight.w600,
-                  color: colors.textPrimary,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             ?trailing,

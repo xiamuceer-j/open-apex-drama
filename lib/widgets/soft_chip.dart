@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 /// Filter chip. Selected state uses the solid brand fill (orange in light mode,
 /// rose in dark) exactly like both prototypes.
@@ -21,13 +22,15 @@ class SoftChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
-    final double radius = dense ? 8 : 10;
+    final double radius = isWindowsDesktop ? 5 : (dense ? 8 : 10);
 
     return Semantics(
       button: true,
       selected: selected,
       child: Material(
-        color: selected ? colors.brandStrong : colors.surface,
+        color: selected
+            ? (isWindowsDesktop ? colors.accentSoft : colors.brandStrong)
+            : colors.surface,
         borderRadius: BorderRadius.circular(radius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -40,7 +43,9 @@ class SoftChip extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
               border: Border.all(
-                color: selected ? Colors.transparent : colors.hairline,
+                color: selected || isWindowsDesktop
+                    ? Colors.transparent
+                    : colors.hairline,
                 width: 0.8,
               ),
             ),
@@ -50,7 +55,9 @@ class SoftChip extends StatelessWidget {
                 fontSize: dense ? 11.5 : 12.5,
                 height: 1.2,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? colors.onBrand : colors.textSecondary,
+                color: selected
+                    ? (isWindowsDesktop ? colors.accentText : colors.onBrand)
+                    : colors.textSecondary,
               ),
             ),
           ),

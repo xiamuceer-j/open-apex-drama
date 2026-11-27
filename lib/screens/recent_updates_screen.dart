@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/drama.dart';
 import '../providers/data_providers.dart';
+import '../providers/watch_providers.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
 import '../widgets/drama_card.dart';
@@ -10,12 +11,19 @@ import '../widgets/empty_state.dart';
 import '../widgets/page_header.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/soft_chip.dart';
+import '../widgets/desktop_scope.dart';
+import '../widgets/underline_tabs.dart';
 import 'drama_detail_screen.dart';
 
 /// 更新日历展示的天数：今天前后各一周（与 SDK 的 dates 范围一致）。
 const int _daySpan = 7;
 
 void openRecentUpdates(BuildContext context) {
+  final scope = DesktopScope.maybeOf(context);
+  if (scope != null) {
+    scope.openPrimary(3);
+    return;
+  }
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (BuildContext _) => const RecentUpdatesScreen(),
@@ -33,6 +41,7 @@ class RecentUpdatesScreen extends ConsumerStatefulWidget {
 }
 
 class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
+  bool _followingOnly = false;
   late final DateTime _today;
   late DateTime _selected;
 
@@ -94,7 +103,16 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
       body: AmbientGlow(
         child: Column(
           children: <Widget>[
-            const PageHeader(title: '最近更新'),
+            const PageHeader(title: '最近更新', subtitle: '按日期发现新上线的短剧'),
+            if (isWindowsDesktop)
+              Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 12),
+                child: UnderlineTabs(
+                  labels: const ['全部更新', '正在追的'],
+                  selectedIndex: _followingOnly ? 1 : 0,
+                  onChanged: (i) => setState(() => _followingOnly = i == 1),
+                ),
+              ),
             SizedBox(
               height: 46,
               // 只有 15 个日期，全部构建后用 ensureVisible 居中「今天」。
@@ -153,21 +171,31 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
           ),
         ),
       ),
-      data: (List<Drama> items) {
+      data: (List<Drama> loaded) {
+        final following = {
+          ...?ref.watch(favoritesProvider).value?.map((e) => e.seriesId),
+          ...ref.watch(continueWatchingProvider).map((e) => e.seriesId),
+        };
+        final items = _followingOnly
+            ? loaded.where((d) => following.contains(d.id)).toList()
+            : loaded;
         if (items.isEmpty) {
           return Center(
             child: SingleChildScrollView(
               child: EmptyState(
                 icon: Icons.event_busy_rounded,
-                title: '这一天暂无更新',
-                message: '换个日期看看，或者过几天再来',
+                title: _followingOnly ? '正在追的短剧当天暂无更新' : '这一天暂无更新',
+                message: _followingOnly
+                    ? '按本机收藏与继续观看记录筛选当天已加载的更新'
+                    : '换个日期看看，或者过几天再来',
                 actionLabel: '回到今天',
                 onAction: () => setState(() => _selected = _today),
               ),
             ),
           );
         }
-        final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
+        final double cardWidth =
+            (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
         final double itemExtent =
             cardWidth * 4 / 3 + dramaCardTextHeight(context);
         return GridView.builder(
@@ -192,7 +220,8 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
   }
 
   Widget _skeletonGrid(double horizontal, int columns, double contentWidth) {
-    final double cardWidth = (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
+    final double cardWidth =
+        (contentWidth - (columns - 1) * dramaGridSpacing) / columns;
     final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
