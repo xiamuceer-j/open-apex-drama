@@ -34,6 +34,9 @@ import '../widgets/player_actions_sheet.dart';
 import '../widgets/player_sheet_header.dart';
 import '../widgets/player_sleep_timer.dart';
 import '../widgets/poster_artwork.dart';
+import '../widgets/desktop_scope.dart';
+import '../widgets/desktop_player_frame.dart';
+import '../widgets/episode_button.dart';
 
 /// 打开播放页。
 ///
@@ -56,8 +59,16 @@ Future<bool> openPlayer(
       ..showSnackBar(const SnackBar(content: Text('该剧暂未开播，敬请期待')));
     return false;
   }
-  final bool? closedBySleepTimer = await Navigator.of(context).push<bool>(
-    PageRouteBuilder<bool>(
+  final desktop = DesktopScope.maybeOf(context);
+  desktop?.playbackChanged?.call(true, false);
+  if (desktop != null) await WidgetsBinding.instance.endOfFrame;
+  if (!context.mounted) {
+    desktop?.playbackChanged?.call(false, false);
+    return false;
+  }
+  bool? closedBySleepTimer;
+  try {
+    final route = PageRouteBuilder<bool>(
       transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: const Duration(milliseconds: 180),
       pageBuilder:
@@ -66,11 +77,18 @@ Future<bool> openPlayer(
             Animation<double> animation,
             Animation<double> secondaryAnimation,
           ) {
-            return PlayerScreen(
+            final player = PlayerScreen(
               drama: drama,
               episodeNumber: episodeNumber,
               environment: environment,
             );
+            return desktop == null
+                ? player
+                : DesktopScope(
+                    openPrimary: desktop.openPrimary,
+                    playbackChanged: desktop.playbackChanged,
+                    child: player,
+                  );
           },
       transitionsBuilder:
           (
@@ -81,8 +99,15 @@ Future<bool> openPlayer(
           ) {
             return FadeTransition(opacity: animation, child: child);
           },
-    ),
-  );
+    );
+    closedBySleepTimer = await Navigator.of(
+      context,
+      rootNavigator: desktop != null,
+    ).push<bool>(route);
+    if (desktop != null) await route.completed;
+  } finally {
+    desktop?.playbackChanged?.call(false, closedBySleepTimer ?? false);
+  }
   return closedBySleepTimer ?? false;
 }
 
@@ -1704,6 +1729,51 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
+  bool _desktopPanelOpen = true;
+
+  void _pickDesktopEpisode(SeasonInfo? season, int number) {
+    if (_switchingQuality) return;
+    if (season != null) {
+      _switchSeason(season, episode: number);
+    } else if (number != _episode) {
+      _persistProgress(force: true);
+      setState(() => _episode = number);
+      _boot();
+    }
+  }
+
+  Widget _frameMedia(Widget media) {
+    if (!_isWindowsPlatform) return media;
+    final scope = DesktopScope.maybeOf(context);
+    return DesktopPlayerFrame(
+      media: media,
+      onHover: _onMouseHover,
+      immersive: _isFullscreen || _miniPlayer,
+      panelOpen: _desktopPanelOpen,
+      onTogglePanel: () =>
+          setState(() => _desktopPanelOpen = !_desktopPanelOpen),
+      onNavigate: scope == null
+          ? null
+          : (index) {
+              Navigator.of(context).pop();
+              scope.openPrimary(index);
+            },
+      panel: DesktopEpisodePanel(
+        key: const ValueKey('desktop-episode-panel'),
+        title: _activeDrama.title,
+        seriesId: _seriesId,
+        current: _episode,
+        episodes: _episodes,
+        loadSeasons: _loadSeasons,
+        loadEpisodes: (id) => ref.read(playbackRepositoryProvider).episodes(id),
+        onPick: _pickDesktopEpisode,
+        onClose: () => setState(() => _desktopPanelOpen = false),
+        autoPlay: _autoPlay,
+        onToggleAutoPlay: _toggleAutoPlay,
+      ),
+    );
+  }
+
   Future<void> _showEpisodes() async {
     final List<SeasonInfo> seasons = await _loadSeasons();
     if (!mounted) {
@@ -2553,7 +2623,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         MediaQuery.orientationOf(context) == Orientation.landscape;
     // 移动端竖屏：底部只留进度 + 全屏，传输按钮交给点按/滑动。
     final bool compactControls = !isWide && _isMobilePlatform;
-    final double screenHeight = MediaQuery.sizeOf(context).height;
+    final windowSize = MediaQuery.sizeOf(context);
+    final framed = _isWindowsPlatform && !_isFullscreen && !_miniPlayer;
+    final panelWidth = framed && windowSize.width >= 1000 && _desktopPanelOpen
+        ? 262.0
+        : 0.0;
+    final mediaArea = Size(
+      windowSize.width - (framed ? 70 : 0) - panelWidth,
+      windowSize.height,
+    );
+    final double screenHeight = mediaArea.height;
     // 锁定态：除锁角标外全部手势禁用（识别器直接不注册，最干净）。
     final bool locked = _controlsLocked;
     final bool canEnterMiniPlayer =
@@ -2597,480 +2676,501 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           //   避免被子级滚动/滑块等识别器抢走；
           // - 长按左/右半屏持续快退/快进，左右滑拖动进度（竞技场里按住不动
           //   → 长press 胜出，先滑动 → drag 胜出，与上/下滑切集天然互斥）。
-          body: MouseRegion(
-            onHover: _onMouseHover,
-            cursor: _isWindowsPlatform
-                ? (!showControls &&
-                          _error == null &&
-                          (_playing || (_loading && _currentStream != null))
-                      ? SystemMouseCursors.none
-                      : SystemMouseCursors.basic)
-                : MouseCursor.defer,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              // 点击统一走自建单击/双击序列（[_handleScreenTapUp]）：
-              // 不注册 onTap/onDoubleTap，避免 Flutter 默认 300ms 双击
-              // 窗口把手速稍慢的双击退化成两次单击。控制层按钮的点击
-              // 会被手势竞技场吃掉，不会误触发画面点击。
-              onTapUp: locked ? null : _handleScreenTapUp,
-              // 长按画面：仅移动端临时 2x，松手恢复原倍速。
-              // 桌面端不挂长按，保持原有鼠标/空格交互不变。
-              // 移动端竖屏：长按中间 1/3 弹播放设置，左右两侧仍是临时 2x。
-              // 全屏保持原行为（任意位置长按 2x）；桌面不挂长按。
-              onLongPressStart: _isMobilePlatform && !locked
-                  ? (LongPressStartDetails details) {
-                      final double width = MediaQuery.sizeOf(context).width;
-                      if (!isWide &&
-                          isPlayerSheetZone(details.localPosition.dx, width)) {
-                        _showPlayerActions();
+          body: _frameMedia(
+            MouseRegion(
+              onHover: _onMouseHover,
+              cursor: _isWindowsPlatform
+                  ? (!showControls &&
+                            _error == null &&
+                            (_playing || (_loading && _currentStream != null))
+                        ? SystemMouseCursors.none
+                        : SystemMouseCursors.basic)
+                  : MouseCursor.defer,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                // 点击统一走自建单击/双击序列（[_handleScreenTapUp]）：
+                // 不注册 onTap/onDoubleTap，避免 Flutter 默认 300ms 双击
+                // 窗口把手速稍慢的双击退化成两次单击。控制层按钮的点击
+                // 会被手势竞技场吃掉，不会误触发画面点击。
+                onTapUp: locked ? null : _handleScreenTapUp,
+                // 长按画面：仅移动端临时 2x，松手恢复原倍速。
+                // 桌面端不挂长按，保持原有鼠标/空格交互不变。
+                // 移动端竖屏：长按中间 1/3 弹播放设置，左右两侧仍是临时 2x。
+                // 全屏保持原行为（任意位置长按 2x）；桌面不挂长按。
+                onLongPressStart: _isMobilePlatform && !locked
+                    ? (LongPressStartDetails details) {
+                        final double width = MediaQuery.sizeOf(context).width;
+                        if (!isWide &&
+                            isPlayerSheetZone(
+                              details.localPosition.dx,
+                              width,
+                            )) {
+                          _showPlayerActions();
+                        } else {
+                          _startHoldSpeed();
+                        }
+                      }
+                    : null,
+                onLongPressEnd: _isMobilePlatform && !locked
+                    ? (_) => _stopHoldSpeed()
+                    : null,
+                onLongPressCancel: _isMobilePlatform && !locked
+                    ? _stopHoldSpeed
+                    : null,
+                onHorizontalDragStart: locked || _miniPlayer
+                    ? null
+                    : (_) => _startScrub(),
+                onHorizontalDragUpdate: locked || _miniPlayer
+                    ? null
+                    : (DragUpdateDetails details) {
+                        final Size size = mediaArea;
+                        _updateScrub(details.delta.dx, size.width);
+                      },
+                onHorizontalDragEnd: locked || _miniPlayer
+                    ? null
+                    : (_) => _endScrub(),
+                onHorizontalDragCancel: locked || _miniPlayer
+                    ? null
+                    : _endScrub,
+                // 移动端竖屏：上下滑跟手切集；全屏/桌面仍走原有手势。
+                // 不在这些平台注册竖向识别器，避免抢走长按 2x。
+                onVerticalDragStart: compactControls
+                    ? _onVerticalDragStart
+                    : null,
+                onVerticalDragUpdate: compactControls
+                    ? _onVerticalDragUpdate
+                    : null,
+                onVerticalDragEnd: compactControls ? _onVerticalDragEnd : null,
+                onVerticalDragCancel: !compactControls
+                    ? null
+                    : () {
+                        _swipeToken++;
+                        unawaited(_animateSwipe(0));
+                      },
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  // 桌面滚轮上下切集（与触摸上/下滑同语义：下滚 = 下一集）。
+                  onPointerSignal: _handleWheelSignal,
+                  onPointerDown: (PointerDownEvent event) {
+                    _pointerStart = event.position;
+                    // 任意点击（含控制栏按钮）都刷新自动隐藏计时，
+                    // 避免操作后控制层一直挂着不隐藏。
+                    if (_controlsVisible) {
+                      _scheduleControlsHide();
+                    }
+                  },
+                  onPointerUp: (PointerUpEvent event) {
+                    final Offset? start = _pointerStart;
+                    _pointerStart = null;
+                    if (_controlsLocked) {
+                      return; // 锁定态禁用滑动切集。
+                    }
+                    if (_miniPlayer || (_isMobilePlatform && !isWide)) {
+                      return; // 竖向切集交给跟手动画
+                    }
+                    if (start == null) {
+                      return;
+                    }
+                    final Offset delta = event.position - start;
+                    // 垂直滑动：上滑 = 下一集，下滑 = 上一集（与主流短剧一致）。
+                    if (delta.dy.abs() >= 90 &&
+                        delta.dy.abs() > delta.dx.abs() * 1.5) {
+                      if (delta.dy < 0) {
+                        _playNext();
                       } else {
-                        _startHoldSpeed();
+                        _playPrevious();
                       }
                     }
-                  : null,
-              onLongPressEnd: _isMobilePlatform && !locked
-                  ? (_) => _stopHoldSpeed()
-                  : null,
-              onLongPressCancel: _isMobilePlatform && !locked
-                  ? _stopHoldSpeed
-                  : null,
-              onHorizontalDragStart: locked || _miniPlayer
-                  ? null
-                  : (_) => _startScrub(),
-              onHorizontalDragUpdate: locked || _miniPlayer
-                  ? null
-                  : (DragUpdateDetails details) {
-                      final Size size = MediaQuery.sizeOf(context);
-                      _updateScrub(details.delta.dx, size.width);
-                    },
-              onHorizontalDragEnd: locked || _miniPlayer
-                  ? null
-                  : (_) => _endScrub(),
-              onHorizontalDragCancel: locked || _miniPlayer ? null : _endScrub,
-              // 移动端竖屏：上下滑跟手切集；全屏/桌面仍走原有手势。
-              // 不在这些平台注册竖向识别器，避免抢走长按 2x。
-              onVerticalDragStart: compactControls
-                  ? _onVerticalDragStart
-                  : null,
-              onVerticalDragUpdate: compactControls
-                  ? _onVerticalDragUpdate
-                  : null,
-              onVerticalDragEnd: compactControls ? _onVerticalDragEnd : null,
-              onVerticalDragCancel: !compactControls
-                  ? null
-                  : () {
-                      _swipeToken++;
-                      unawaited(_animateSwipe(0));
-                    },
-              child: Listener(
-                behavior: HitTestBehavior.translucent,
-                // 桌面滚轮上下切集（与触摸上/下滑同语义：下滚 = 下一集）。
-                onPointerSignal: _handleWheelSignal,
-                onPointerDown: (PointerDownEvent event) {
-                  _pointerStart = event.position;
-                  // 任意点击（含控制栏按钮）都刷新自动隐藏计时，
-                  // 避免操作后控制层一直挂着不隐藏。
-                  if (_controlsVisible) {
-                    _scheduleControlsHide();
-                  }
-                },
-                onPointerUp: (PointerUpEvent event) {
-                  final Offset? start = _pointerStart;
-                  _pointerStart = null;
-                  if (_controlsLocked) {
-                    return; // 锁定态禁用滑动切集。
-                  }
-                  if (_miniPlayer || (_isMobilePlatform && !isWide)) {
-                    return; // 竖向切集交给跟手动画
-                  }
-                  if (start == null) {
-                    return;
-                  }
-                  final Offset delta = event.position - start;
-                  // 垂直滑动：上滑 = 下一集，下滑 = 上一集（与主流短剧一致）。
-                  if (delta.dy.abs() >= 90 &&
-                      delta.dy.abs() > delta.dx.abs() * 1.5) {
-                    if (delta.dy < 0) {
-                      _playNext();
-                    } else {
-                      _playPrevious();
-                    }
-                  }
-                },
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    // 当前集画面 + 弹幕：整体跟手上移/下移。
-                    // 注意：vo=mediacodec_embed 下 Video 是原生 PlatformView，
-                    // 会吞掉其覆盖范围内的全部触摸（导致点按切换控制层、上滑/下滑、
-                    // 选集面板点击全部失效），因此必须包一层 IgnorePointer，
-                    // 把所有手势交还给上层的 Flutter 手势层。
-                    // 只要已经开过流就保留视频层：否则一次失败的启动会把
-                    // 正在播放的画面换成封面，表现为"有声音、没画面还在报错"。
-                    // 静止态完全保持改动前的树：Video/弹幕直接作为 Stack
-                    // 子节点。Android mediacodec_embed 的 Video 是原生
-                    // PlatformView，放进 Positioned/Transform/嵌套 Stack
-                    // 都会导致整块黑屏。只有拖动位移非 0 时才切到嵌套层。
-                    if (_swipeDy == 0) ...<Widget>[
-                      if (_controller == null ||
-                          (_currentStream == null &&
-                              (_loading || _error != null)))
-                        PosterArtwork(drama: drama, variant: PosterVariant.full)
-                      else
-                        IgnorePointer(
-                          child: Center(
-                            child: Video(
-                              key: ObjectKey(_controller),
-                              controller: _controller!,
-                              controls: NoVideoControls,
-                              fit: BoxFit.contain,
+                  },
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      // 当前集画面 + 弹幕：整体跟手上移/下移。
+                      // 注意：vo=mediacodec_embed 下 Video 是原生 PlatformView，
+                      // 会吞掉其覆盖范围内的全部触摸（导致点按切换控制层、上滑/下滑、
+                      // 选集面板点击全部失效），因此必须包一层 IgnorePointer，
+                      // 把所有手势交还给上层的 Flutter 手势层。
+                      // 只要已经开过流就保留视频层：否则一次失败的启动会把
+                      // 正在播放的画面换成封面，表现为"有声音、没画面还在报错"。
+                      // 静止态完全保持改动前的树：Video/弹幕直接作为 Stack
+                      // 子节点。Android mediacodec_embed 的 Video 是原生
+                      // PlatformView，放进 Positioned/Transform/嵌套 Stack
+                      // 都会导致整块黑屏。只有拖动位移非 0 时才切到嵌套层。
+                      if (_swipeDy == 0) ...<Widget>[
+                        if (_controller == null ||
+                            (_currentStream == null &&
+                                (_loading || _error != null)))
+                          PosterArtwork(
+                            drama: drama,
+                            variant: PosterVariant.full,
+                          )
+                        else
+                          IgnorePointer(
+                            child: Center(
+                              child: Video(
+                                key: ObjectKey(_controller),
+                                controller: _controller!,
+                                controls: NoVideoControls,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ),
+                        if (_danmakuOn && _danmakuCues.isNotEmpty)
+                          Positioned.fromRect(
+                            rect: danmakuVideoRect(
+                              area: mediaArea,
+                              videoWidth: _videoWidth,
+                              videoHeight: _videoHeight,
+                            ),
+                            child: ValueListenableBuilder<DanmakuSettings>(
+                              valueListenable: danmakuSettingsNotifier,
+                              builder:
+                                  (
+                                    BuildContext context,
+                                    DanmakuSettings settings,
+                                    _,
+                                  ) {
+                                    return DanmakuLayer(
+                                      cues: _danmakuCues,
+                                      position: _danmakuClock,
+                                      playing: _danmakuPlaying,
+                                      travel: settings.travel,
+                                      fontSize: settings.fontSize,
+                                      area: settings.area,
+                                      // 长按临时倍速同样需要让弹幕跟上进度。
+                                      rate: _holdSpeedActive
+                                          ? _holdRate
+                                          : _rate,
+                                    );
+                                  },
+                            ),
+                          ),
+                      ] else
+                        Positioned.fill(
+                          child: Transform.translate(
+                            offset: Offset(0, _swipeDy),
+                            child: _buildCurrentVideoLayer(drama),
+                          ),
+                        ),
+                      // 上滑（下一集）不再挂第二路 Video：Android 的
+                      // mediacodec_embed 抢占视频输出会导致有声无画。
+                      // 过渡期间用封面，松手后由 _boot 走缓存重开。
+                      if (_swipeDirection > 0 && !isWide)
+                        Positioned.fill(
+                          child: Transform.translate(
+                            offset: Offset(0, screenHeight + _swipeDy),
+                            child: PosterArtwork(
+                              drama: _activeDrama,
+                              variant: PosterVariant.full,
                             ),
                           ),
                         ),
-                      if (_danmakuOn && _danmakuCues.isNotEmpty)
-                        Positioned.fromRect(
-                          rect: danmakuVideoRect(
-                            area: MediaQuery.sizeOf(context),
-                            videoWidth: _videoWidth,
-                            videoHeight: _videoHeight,
-                          ),
-                          child: ValueListenableBuilder<DanmakuSettings>(
-                            valueListenable: danmakuSettingsNotifier,
-                            builder:
-                                (
-                                  BuildContext context,
-                                  DanmakuSettings settings,
-                                  _,
-                                ) {
-                                  return DanmakuLayer(
-                                    cues: _danmakuCues,
-                                    position: _danmakuClock,
-                                    playing: _danmakuPlaying,
-                                    travel: settings.travel,
-                                    fontSize: settings.fontSize,
-                                    area: settings.area,
-                                    // 长按临时倍速同样需要让弹幕跟上进度。
-                                    rate: _holdSpeedActive ? _holdRate : _rate,
-                                  );
-                                },
+                      // 下滑（上一集）同样用封面从顶部进入。
+                      if (_swipeDirection < 0 && !isWide)
+                        Positioned.fill(
+                          child: Transform.translate(
+                            offset: Offset(0, -screenHeight + _swipeDy),
+                            child: PosterArtwork(
+                              drama: _activeDrama,
+                              variant: PosterVariant.full,
+                            ),
                           ),
                         ),
-                    ] else
-                      Positioned.fill(
-                        child: Transform.translate(
-                          offset: Offset(0, _swipeDy),
-                          child: _buildCurrentVideoLayer(drama),
-                        ),
-                      ),
-                    // 上滑（下一集）不再挂第二路 Video：Android 的
-                    // mediacodec_embed 抢占视频输出会导致有声无画。
-                    // 过渡期间用封面，松手后由 _boot 走缓存重开。
-                    if (_swipeDirection > 0 && !isWide)
-                      Positioned.fill(
-                        child: Transform.translate(
-                          offset: Offset(0, screenHeight + _swipeDy),
-                          child: PosterArtwork(
-                            drama: _activeDrama,
-                            variant: PosterVariant.full,
+                      if (_miniPlayer)
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanStart: (_) =>
+                                _miniPlayerChannel.invokeMethod<void>('drag'),
                           ),
                         ),
-                      ),
-                    // 下滑（上一集）同样用封面从顶部进入。
-                    if (_swipeDirection < 0 && !isWide)
-                      Positioned.fill(
-                        child: Transform.translate(
-                          offset: Offset(0, -screenHeight + _swipeDy),
-                          child: PosterArtwork(
-                            drama: _activeDrama,
-                            variant: PosterVariant.full,
-                          ),
-                        ),
-                      ),
-                    if (_miniPlayer)
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: (_) =>
-                              _miniPlayerChannel.invokeMethod<void>('drag'),
-                        ),
-                      ),
-                    if (_loading &&
-                        (!_isWindowsPlatform || _loadingIndicatorVisible))
-                      const _CenteredStatus(loading: true),
-                    if (_error != null)
-                      _CenteredStatus(message: _error!, onRetry: _boot),
-                    AnimatedOpacity(
-                      opacity: showControls ? 1 : 0,
-                      duration: const Duration(milliseconds: 160),
-                      child: IgnorePointer(
-                        ignoring: !showControls,
-                        child:
-                            miniPlayerControls ??
-                            DecoratedBox(
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: <Color>[
-                                    Color(0xB3000000),
-                                    Color(0x1F000000),
-                                    Color(0xE6000000),
-                                  ],
-                                  stops: <double>[0, 0.38, 1],
+                      if (_loading &&
+                          (!_isWindowsPlatform || _loadingIndicatorVisible))
+                        const _CenteredStatus(loading: true),
+                      if (_error != null)
+                        _CenteredStatus(message: _error!, onRetry: _boot),
+                      AnimatedOpacity(
+                        opacity: showControls ? 1 : 0,
+                        duration: const Duration(milliseconds: 160),
+                        child: IgnorePointer(
+                          ignoring: !showControls,
+                          child:
+                              miniPlayerControls ??
+                              DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: <Color>[
+                                      Color(0xB3000000),
+                                      Color(0x1F000000),
+                                      Color(0xE6000000),
+                                    ],
+                                    stops: <double>[0, 0.38, 1],
+                                  ),
                                 ),
-                              ),
-                              // 用 top/bottom 对齐而不是 Column+Spacer：
-                              // Spacer 会铺满中间区域并吞掉点击，导致下层手势层收不到事件。
-                              child: SafeArea(
-                                child: Stack(
-                                  children: <Widget>[
-                                    Align(
-                                      alignment: Alignment.topCenter,
-                                      child: _PlayerTopBar(
-                                        drama: drama,
-                                        episodeNumber: _episode,
-                                        qualityLabel:
-                                            _currentStream?.definition ?? '',
-                                        sleepTimer: _sleepTimer.state,
-                                        onSleepTimer: _showSleepTimerSheet,
-                                        showMobileActions: compactControls,
-                                        speedLabel: _speedLabel,
-                                        onSpeed: _showSpeedSheet,
-                                        isFullscreen: _fullscreenIndicator,
-                                        onToggleFullscreen: _toggleFullscreen,
-                                      ),
-                                    ),
-                                    // 锁定入口：仅移动端横屏显示；放在左上
-                                    // 顶栏（返回键/标题）下方避免重叠。
-                                    if (_lockAvailable)
+                                // 用 top/bottom 对齐而不是 Column+Spacer：
+                                // Spacer 会铺满中间区域并吞掉点击，导致下层手势层收不到事件。
+                                child: SafeArea(
+                                  child: Stack(
+                                    children: <Widget>[
                                       Align(
-                                        alignment: Alignment.topLeft,
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                            left: 8,
-                                            top: 52,
-                                          ),
-                                          child: _GlassSquareButton(
-                                            icon: Icons.lock_open_rounded,
-                                            tooltip: '锁定控制层',
-                                            onPressed: _toggleLock,
-                                          ),
+                                        alignment: Alignment.topCenter,
+                                        child: _PlayerTopBar(
+                                          drama: drama,
+                                          episodeNumber: _episode,
+                                          qualityLabel:
+                                              _currentStream?.definition ?? '',
+                                          sleepTimer: _sleepTimer.state,
+                                          onSleepTimer: _showSleepTimerSheet,
+                                          showMobileActions: compactControls,
+                                          speedLabel: _speedLabel,
+                                          onSpeed: _showSpeedSheet,
+                                          isFullscreen: _fullscreenIndicator,
+                                          onToggleFullscreen: _toggleFullscreen,
                                         ),
                                       ),
-                                    Align(
-                                      alignment: Alignment.bottomCenter,
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          if (_player != null)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                    16,
-                                                    0,
-                                                    16,
-                                                    2,
-                                                  ),
-                                              child: _PlaybackProgress(
-                                                key: ObjectKey(_player),
-                                                player: _player!,
-                                                playing:
-                                                    _isWindowsPlatform &&
-                                                        _loading
-                                                    ? _pendingPlayWhenReady
-                                                    : _playing,
-                                                onTogglePlay: _togglePlay,
-                                                onSeek: _seekToFraction,
-                                                onPrevious: _playPrevious,
-                                                onNext: _playNext,
-                                                muted: _muted,
-                                                volume: _volume,
-                                                onToggleMute: _toggleMute,
-                                                onVolumeChanged:
-                                                    (double value) {
-                                                      if (_muted) {
-                                                        _toggleMute();
-                                                      }
-                                                      _setVolume(value);
-                                                    },
-                                                speedLabel: _speedLabel,
-                                                onSpeed: _showSpeedSheet,
-                                                onShowQuality:
-                                                    _showQualitySheet,
-                                                onOpenEpisodes: _showEpisodes,
-                                                miniPlayerButton:
-                                                    miniPlayerButton,
-                                                isFullscreen:
-                                                    _fullscreenIndicator,
-                                                onToggleFullscreen:
-                                                    _toggleFullscreen,
-                                                // 手机端才收进右侧操作栏；
-                                                // Windows 始终保持原桌面布局。
-                                                compact: compactControls,
-                                              ),
-                                            )
-                                          else
-                                            // Player 未就绪（纯 UI 环境）：右侧
-                                            // 按钮组不依赖播放器实例，照常可用；
-                                            // 只隐藏播放/切集/音量这些需要实例的。
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                    12,
-                                                    0,
-                                                    8,
-                                                    0,
-                                                  ),
-                                              child: Row(
-                                                children: <Widget>[
-                                                  const Spacer(),
-                                                  if (!compactControls) ...<
-                                                    Widget
-                                                  >[
-                                                    _RailTextAction(
-                                                      label: _speedLabel,
-                                                      onTap: _showSpeedSheet,
+                                      // 锁定入口：仅移动端横屏显示；放在左上
+                                      // 顶栏（返回键/标题）下方避免重叠。
+                                      if (_lockAvailable)
+                                        Align(
+                                          alignment: Alignment.topLeft,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 8,
+                                              top: 52,
+                                            ),
+                                            child: _GlassSquareButton(
+                                              icon: Icons.lock_open_rounded,
+                                              tooltip: '锁定控制层',
+                                              onPressed: _toggleLock,
+                                            ),
+                                          ),
+                                        ),
+                                      Align(
+                                        alignment: Alignment.bottomCenter,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            if (_player != null)
+                                              Padding(
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                      16,
+                                                      0,
+                                                      16,
+                                                      2,
                                                     ),
-                                                    _GlassSquareButton(
-                                                      icon: Icons
-                                                          .high_quality_rounded,
-                                                      tooltip: '清晰度',
-                                                      onPressed:
-                                                          _showQualitySheet,
+                                                child: _PlaybackProgress(
+                                                  key: ObjectKey(_player),
+                                                  player: _player!,
+                                                  playing:
+                                                      _isWindowsPlatform &&
+                                                          _loading
+                                                      ? _pendingPlayWhenReady
+                                                      : _playing,
+                                                  onTogglePlay: _togglePlay,
+                                                  onSeek: _seekToFraction,
+                                                  onPrevious: _playPrevious,
+                                                  onNext: _playNext,
+                                                  muted: _muted,
+                                                  volume: _volume,
+                                                  onToggleMute: _toggleMute,
+                                                  onVolumeChanged:
+                                                      (double value) {
+                                                        if (_muted) {
+                                                          _toggleMute();
+                                                        }
+                                                        _setVolume(value);
+                                                      },
+                                                  speedLabel: _speedLabel,
+                                                  onSpeed: _showSpeedSheet,
+                                                  onShowQuality:
+                                                      _showQualitySheet,
+                                                  onOpenEpisodes: _showEpisodes,
+                                                  miniPlayerButton:
+                                                      miniPlayerButton,
+                                                  isFullscreen:
+                                                      _fullscreenIndicator,
+                                                  onToggleFullscreen:
+                                                      _toggleFullscreen,
+                                                  // 手机端才收进右侧操作栏；
+                                                  // Windows 始终保持原桌面布局。
+                                                  compact: compactControls,
+                                                ),
+                                              )
+                                            else
+                                              // Player 未就绪（纯 UI 环境）：右侧
+                                              // 按钮组不依赖播放器实例，照常可用；
+                                              // 只隐藏播放/切集/音量这些需要实例的。
+                                              Padding(
+                                                padding:
+                                                    const EdgeInsets.fromLTRB(
+                                                      12,
+                                                      0,
+                                                      8,
+                                                      0,
                                                     ),
-                                                    _GlassSquareButton(
-                                                      icon: Icons.list_rounded,
-                                                      tooltip: '选集',
-                                                      onPressed: _showEpisodes,
-                                                    ),
+                                                child: Row(
+                                                  children: <Widget>[
+                                                    const Spacer(),
+                                                    if (!compactControls) ...<
+                                                      Widget
+                                                    >[
+                                                      _RailTextAction(
+                                                        label: _speedLabel,
+                                                        onTap: _showSpeedSheet,
+                                                      ),
+                                                      _GlassSquareButton(
+                                                        icon: Icons
+                                                            .high_quality_rounded,
+                                                        tooltip: '清晰度',
+                                                        onPressed:
+                                                            _showQualitySheet,
+                                                      ),
+                                                      _GlassSquareButton(
+                                                        icon:
+                                                            Icons.list_rounded,
+                                                        tooltip: '选集',
+                                                        onPressed:
+                                                            _showEpisodes,
+                                                      ),
+                                                    ],
+                                                    // 移动端竖屏：全屏与倍速在顶栏，
+                                                    // Player 未就绪时底部不再兜底。
+                                                    if (!compactControls)
+                                                      _GlassSquareButton(
+                                                        icon:
+                                                            _fullscreenIndicator
+                                                            ? Icons
+                                                                  .fullscreen_exit_rounded
+                                                            : Icons
+                                                                  .fullscreen_rounded,
+                                                        tooltip:
+                                                            _fullscreenIndicator
+                                                            ? '退出全屏'
+                                                            : '全屏',
+                                                        onPressed:
+                                                            _toggleFullscreen,
+                                                      ),
                                                   ],
-                                                  // 移动端竖屏：全屏与倍速在顶栏，
-                                                  // Player 未就绪时底部不再兜底。
-                                                  if (!compactControls)
-                                                    _GlassSquareButton(
-                                                      icon: _fullscreenIndicator
-                                                          ? Icons
-                                                                .fullscreen_exit_rounded
-                                                          : Icons
-                                                                .fullscreen_rounded,
-                                                      tooltip:
-                                                          _fullscreenIndicator
-                                                          ? '退出全屏'
-                                                          : '全屏',
-                                                      onPressed:
-                                                          _toggleFullscreen,
-                                                    ),
-                                                ],
+                                                ),
                                               ),
-                                            ),
-                                          // 桌面端保留原「下一集」面板；移动端
-                                          // 竖屏已改成上下滑切集，不再展示。
-                                          if (!isWide &&
-                                              !_isMobilePlatform) ...<Widget>[
-                                            const SizedBox(height: 10),
-                                            _NextEpisodePanel(
-                                              drama: drama,
-                                              nextEpisode: nextEpisode,
-                                              episodeTitle: _titleForEpisode(
-                                                nextEpisode,
+                                            // 桌面端保留原「下一集」面板；移动端
+                                            // 竖屏已改成上下滑切集，不再展示。
+                                            if (!isWide &&
+                                                !_isMobilePlatform) ...<Widget>[
+                                              const SizedBox(height: 10),
+                                              _NextEpisodePanel(
+                                                drama: drama,
+                                                nextEpisode: nextEpisode,
+                                                episodeTitle: _titleForEpisode(
+                                                  nextEpisode,
+                                                ),
+                                                autoPlay: _autoPlay,
+                                                enabled:
+                                                    _episodeCount == 0 ||
+                                                    _episode < _episodeCount,
+                                                onToggleAutoPlay:
+                                                    _toggleAutoPlay,
+                                                onOpenNext: _playNext,
                                               ),
-                                              autoPlay: _autoPlay,
-                                              enabled:
-                                                  _episodeCount == 0 ||
-                                                  _episode < _episodeCount,
-                                              onToggleAutoPlay: _toggleAutoPlay,
-                                              onOpenNext: _playNext,
-                                            ),
+                                            ],
                                           ],
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
+                        ),
                       ),
-                    ),
-                    // 移动端暂停反馈：中心半透明灰白播放图标（抖音式）。
-                    IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity:
-                            shouldShowPausedIndicator(
-                              mobile: _isMobilePlatform,
-                              hasPlayer: _player != null,
-                              playing: _playing,
-                              loading: _loading,
-                              hasError: _error != null,
-                            )
-                            ? 1
-                            : 0,
-                        duration: const Duration(milliseconds: 160),
-                        child: const Center(
-                          child: Icon(
-                            Icons.play_arrow_rounded,
-                            size: 64,
-                            color: Color(0x9EFFFFFF),
-                            shadows: <Shadow>[
-                              Shadow(color: Color(0x59000000), blurRadius: 10),
-                            ],
+                      // 移动端暂停反馈：中心半透明灰白播放图标（抖音式）。
+                      IgnorePointer(
+                        child: AnimatedOpacity(
+                          opacity:
+                              shouldShowPausedIndicator(
+                                mobile: _isMobilePlatform,
+                                hasPlayer: _player != null,
+                                playing: _playing,
+                                loading: _loading,
+                                hasError: _error != null,
+                              )
+                              ? 1
+                              : 0,
+                          duration: const Duration(milliseconds: 160),
+                          child: const Center(
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              size: 64,
+                              color: Color(0x9EFFFFFF),
+                              shadows: <Shadow>[
+                                Shadow(
+                                  color: Color(0x59000000),
+                                  blurRadius: 10,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    // 长按 2x 提示贴顶部居中（不挡画面）；
-                    // 左右滑调进度仍用中央指示器。
-                    if (_holdSpeedActive)
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 104),
+                      // 长按 2x 提示贴顶部居中（不挡画面）；
+                      // 左右滑调进度仍用中央指示器。
+                      if (_holdSpeedActive)
+                        Align(
+                          alignment: Alignment.topCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 104),
+                            child: _SeekIndicator(data: _seekIndicatorData()),
+                          ),
+                        ),
+                      // 锁定角标：常驻（不受控制层隐藏影响），点按解锁。
+                      // 与控制层无关地放在最上层，保证锁定态唯一可点目标。
+                      if (_controlsLocked)
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: SafeArea(
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 8, top: 52),
+                              child: _GlassSquareButton(
+                                icon: Icons.lock_rounded,
+                                tooltip: '解除锁定',
+                                onPressed: _toggleLock,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (_scrubbing)
+                        Center(
                           child: _SeekIndicator(data: _seekIndicatorData()),
                         ),
-                      ),
-                    // 锁定角标：常驻（不受控制层隐藏影响），点按解锁。
-                    // 与控制层无关地放在最上层，保证锁定态唯一可点目标。
-                    if (_controlsLocked)
-                      Align(
-                        alignment: Alignment.topLeft,
-                        child: SafeArea(
-                          child: Padding(
-                            padding: const EdgeInsets.only(left: 8, top: 52),
-                            child: _GlassSquareButton(
-                              icon: Icons.lock_rounded,
-                              tooltip: '解除锁定',
-                              onPressed: _toggleLock,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (_scrubbing)
-                      Center(child: _SeekIndicator(data: _seekIndicatorData())),
-                    // 操作栏：竖屏右侧垂直居中（手机端只放倍速 / 选集 /
-                    // 收藏，不再贴着进度条，避免下方控制行拥挤）；
-                    // 横屏（全屏 / 物理旋转）同样右侧垂直居中。
-                    if (_controlsVisible && !_miniPlayer)
-                      isWide
-                          ? Positioned(
-                              right: 10,
-                              top: 0,
-                              bottom: 0,
-                              child: Center(
-                                child: _buildActionRail(compact: false),
-                              ),
-                            )
-                          : Positioned(
-                              right: 12,
-                              top: 0,
-                              bottom: 0,
-                              child: Center(
-                                // 桌面端即使窗口偏窄也保持原操作栏
-                                // （收藏 / 分享），不换成手机版布局。
-                                child: _buildActionRail(
-                                  compact: compactControls,
+                      // 操作栏：竖屏右侧垂直居中（手机端只放倍速 / 选集 /
+                      // 收藏，不再贴着进度条，避免下方控制行拥挤）；
+                      // 横屏（全屏 / 物理旋转）同样右侧垂直居中。
+                      if (_controlsVisible && !_miniPlayer)
+                        isWide
+                            ? Positioned(
+                                right: 10,
+                                top: 0,
+                                bottom: 0,
+                                child: Center(
+                                  child: _buildActionRail(compact: false),
+                                ),
+                              )
+                            : Positioned(
+                                right: 12,
+                                top: 0,
+                                bottom: 0,
+                                child: Center(
+                                  // 桌面端即使窗口偏窄也保持原操作栏
+                                  // （收藏 / 分享），不换成手机版布局。
+                                  child: _buildActionRail(
+                                    compact: compactControls,
+                                  ),
                                 ),
                               ),
-                            ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -4191,6 +4291,16 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
                 sameSeason && episode.number == widget.current;
             // 服务端禁止播放的分集不可选，避免点了才失败。
             final bool enabled = episode.playable;
+            if (isWindowsDesktop) {
+              return EpisodeButton(
+                number: episode.number,
+                selected: selected,
+                enabled: enabled,
+                onPressed: () => Navigator.of(context).pop(
+                  _EpisodePick(seriesId: _seriesId, number: episode.number),
+                ),
+              );
+            }
             return Material(
               color: !enabled
                   ? Colors.white.withValues(alpha: 0.04)

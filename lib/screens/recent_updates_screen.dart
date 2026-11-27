@@ -64,9 +64,8 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
   }
 
   List<DateTime> get _days => <DateTime>[
-        for (int i = -_daySpan; i <= _daySpan; i++)
-          _today.add(Duration(days: i)),
-      ];
+    for (int i = -_daySpan; i <= _daySpan; i++) _today.add(Duration(days: i)),
+  ];
 
   /// SDK 约定的日期格式：YYYYMMDD。
   static String dateKey(DateTime date) {
@@ -105,22 +104,24 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
                 padding: EdgeInsets.symmetric(horizontal: horizontal),
                 child: Row(
                   children: <Widget>[
-                    for (int index = 0; index < _days.length; index++)
-                      ...<Widget>[
-                        if (index > 0) const SizedBox(width: 8),
-                        Center(
-                          key: dateKey(_days[index]) == dateKey(_today)
-                              ? _todayChipKey
-                              : null,
-                          child: SoftChip(
-                            dense: true,
-                            label: _dayLabel(_days[index]),
-                            selected: dateKey(_days[index]) == dateKey(_selected),
-                            onTap: () =>
-                                setState(() => _selected = _days[index]),
-                          ),
+                    for (
+                      int index = 0;
+                      index < _days.length;
+                      index++
+                    ) ...<Widget>[
+                      if (index > 0) const SizedBox(width: 8),
+                      Center(
+                        key: dateKey(_days[index]) == dateKey(_today)
+                            ? _todayChipKey
+                            : null,
+                        child: SoftChip(
+                          dense: true,
+                          label: _dayLabel(_days[index]),
+                          selected: dateKey(_days[index]) == dateKey(_selected),
+                          onTap: () => setState(() => _selected = _days[index]),
                         ),
-                      ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -167,7 +168,8 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
           );
         }
         final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
-        final double itemExtent = cardWidth * 4 / 3 + 62;
+        final double itemExtent =
+            cardWidth * 4 / 3 + dramaCardTextHeight(context);
         return GridView.builder(
           padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -191,7 +193,7 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
 
   Widget _skeletonGrid(double horizontal, int columns, double contentWidth) {
     final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
-    final double itemExtent = cardWidth * 4 / 3 + 62;
+    final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -225,7 +227,11 @@ class _RecentUpdatesScreenState extends ConsumerState<RecentUpdatesScreen> {
     );
   }
 
-  static Widget _bone(Color color, {required double width, required double height}) {
+  static Widget _bone(
+    Color color, {
+    required double width,
+    required double height,
+  }) {
     return Container(
       width: width,
       height: height,

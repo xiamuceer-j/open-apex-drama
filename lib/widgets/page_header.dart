@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 class PageHeader extends StatelessWidget {
   const PageHeader({
@@ -19,6 +20,26 @@ class PageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
+    if (DesktopScope.maybeOf(context) != null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(28, 24, 28, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 25,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      );
+    }
     return SafeArea(
       bottom: false,
       child: SizedBox(

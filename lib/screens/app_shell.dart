@@ -10,6 +10,8 @@ import '../services/update_mirror_probe.dart';
 import '../services/update_prompt.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_bottom_nav.dart';
+import '../widgets/desktop_scope.dart';
+import 'desktop_app_shell.dart';
 import 'category_screen.dart';
 import 'following_screen.dart';
 import 'home_screen.dart';
@@ -66,7 +68,11 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
       // 后台测速下载镜像，不阻塞启动和更新检查；结果供后续下载排序。
       unawaited(UpdateMirrorProbe.warmUp(currentVersion: info.version));
-      await UpdatePrompt.check(context, currentVersion: info.version, silent: true);
+      await UpdatePrompt.check(
+        context,
+        currentVersion: info.version,
+        silent: true,
+      );
     } catch (_) {
       // 插件未注册（测试环境）等情况：静默跳过。
     }
@@ -130,6 +136,12 @@ class _AppShellState extends ConsumerState<AppShell> {
             ],
           );
 
+          if (isWindowsDesktop) {
+            return Scaffold(
+              backgroundColor: colors.page,
+              body: const DesktopAppShell(),
+            );
+          }
           return Scaffold(
             backgroundColor: colors.page,
             body: wide

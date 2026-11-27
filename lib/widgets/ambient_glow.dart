@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 /// Ambient color wash behind tab pages.
 ///
@@ -15,6 +16,7 @@ class AmbientGlow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
+    if (isWindowsDesktop) return ColoredBox(color: colors.page, child: child);
     final double strength = context.isDark ? 0.62 : 1;
     return Stack(
       fit: StackFit.expand,

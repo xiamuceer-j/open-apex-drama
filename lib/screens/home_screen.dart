@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/mock_data.dart';
 import '../models/drama.dart';
 import '../providers/data_providers.dart';
+import '../providers/watch_providers.dart';
+import '../widgets/desktop_scope.dart';
+import '../widgets/continue_watching_row.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
 import '../widgets/app_icon_button.dart';
@@ -84,9 +87,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _openRank() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (BuildContext _) => const RankScreen(),
-      ),
+      MaterialPageRoute<void>(builder: (BuildContext _) => const RankScreen()),
     );
   }
 
@@ -104,7 +105,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final double contentWidth = pageContentWidth(context);
     final int columns = dramaGridColumns(contentWidth);
     final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
-    final double itemExtent = cardWidth * 4 / 3 + 62;
+    final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     final AsyncValue<HomeFeed> feedAsync = _feedAsync;
     // 「换一换」轮转后的展示列表；推荐网格与轮播共用，否则桌面端点了没反应。
     final List<Drama> feed = _rotated(
@@ -117,6 +118,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         bottom: false,
         child: CustomScrollView(
           slivers: <Widget>[
+            if (isWindowsDesktop)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(horizontal, 26, horizontal, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '发现下一部好剧',
+                        style: TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        '从上次停下的地方，继续你的故事。',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: context.colors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (isWindowsDesktop &&
+                ref.watch(continueWatchingProvider).isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(horizontal, 18, horizontal, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SectionHeader(
+                        title: '继续观看',
+                        trailing: '查看全部',
+                        onTrailingTap: () =>
+                            DesktopScope.maybeOf(context)?.openPrimary(5),
+                      ),
+                      const SizedBox(height: 12),
+                      const ContinueWatchingRow(),
+                    ],
+                  ),
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(horizontal, 6, horizontal - 8, 0),
@@ -173,16 +220,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: horizontal),
                 sliver: SliverGrid(
-                  gridDelegate:
-                      SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: columns,
                     mainAxisSpacing: 18,
                     crossAxisSpacing: 11,
                     mainAxisExtent: itemExtent,
                   ),
                   delegate: SliverChildBuilderDelegate(
-                    (BuildContext context, int index) =>
-                        const _SkeletonCard(),
+                    (BuildContext context, int index) => const _SkeletonCard(),
                     childCount: columns * 2,
                   ),
                 ),
@@ -204,6 +249,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     final Drama drama = feed[index];
                     return DramaCard(
                       drama: drama,
+                      key: ValueKey(drama.id),
                       onTap: () => openDramaDetail(context, drama),
                     );
                   }, childCount: feed.length),
@@ -468,50 +514,48 @@ class _HeroCarousel extends StatelessWidget {
           // 原比例，任何宽度都不会压到底部标题溢出。
           final double height = math.min(constraints.maxWidth / 1.30, 380);
           return SizedBox(
-            height: Platform.isWindows
-                ? height
-                : constraints.maxWidth / 1.30,
+            height: Platform.isWindows ? height : constraints.maxWidth / 1.30,
             child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            PageView.builder(
-              controller: controller,
-              itemCount: banners.length,
-              onPageChanged: onPageChanged,
-              itemBuilder: (BuildContext context, int index) {
-                return _HeroPage(drama: banners[index]);
-              },
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 10,
-              child: IgnorePointer(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    for (int i = 0; i < banners.length; i++)
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                        width: i == activeIndex ? 14 : 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: i == activeIndex
-                              ? colors.brand
-                              : Colors.white.withValues(alpha: 0.38),
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                  ],
+              fit: StackFit.expand,
+              children: <Widget>[
+                PageView.builder(
+                  controller: controller,
+                  itemCount: banners.length,
+                  onPageChanged: onPageChanged,
+                  itemBuilder: (BuildContext context, int index) {
+                    return _HeroPage(drama: banners[index]);
+                  },
                 ),
-              ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 10,
+                  child: IgnorePointer(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        for (int i = 0; i < banners.length; i++)
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                            width: i == activeIndex ? 14 : 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: i == activeIndex
+                                  ? colors.brand
+                                  : Colors.white.withValues(alpha: 0.38),
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
-    },
+          );
+        },
       ),
     );
   }
@@ -735,7 +779,6 @@ class _UpdateCard extends StatelessWidget {
   }
 }
 
-
 /// 最近更新横滑：newReleases 真实数据，加载/失败回落 mock 过渡。
 class _RecentUpdatesRow extends ConsumerWidget {
   const _RecentUpdatesRow({required this.horizontal});
@@ -744,10 +787,8 @@ class _RecentUpdatesRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<List<Drama>> async =
-        ref.watch(newReleasesProvider(''));
-    final List<Drama> items =
-        async.value ?? mockRecentUpdates;
+    final AsyncValue<List<Drama>> async = ref.watch(newReleasesProvider(''));
+    final List<Drama> items = async.value ?? mockRecentUpdates;
     return ListView.separated(
       scrollDirection: Axis.horizontal,
       padding: EdgeInsets.symmetric(horizontal: horizontal),

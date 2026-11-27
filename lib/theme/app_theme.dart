@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import '../widgets/desktop_scope.dart';
 
 abstract final class AppTheme {
   /// 统一中文字体。
@@ -36,6 +37,23 @@ abstract final class AppTheme {
   static ThemeData get dark => _build(Brightness.dark, AppColors.dark);
 
   static ThemeData _build(Brightness brightness, AppColors palette) {
+    if (isWindowsDesktop) {
+      final dark = brightness == Brightness.dark;
+      palette = palette.copyWith(
+        page: dark ? const Color(0xFF191B20) : const Color(0xFFF4F5F7),
+        surface: dark ? const Color(0xFF23262D) : Colors.white,
+        surfaceMuted: dark ? const Color(0xFF2A2D35) : const Color(0xFFF8F9FB),
+        navBar: dark ? const Color(0xFF15171C) : const Color(0xFFF0F1F4),
+        textPrimary: dark ? const Color(0xFFEEF0F5) : const Color(0xFF20232A),
+        textSecondary: dark ? const Color(0xFFA2A8B5) : const Color(0xFF666D7A),
+        textTertiary: dark ? const Color(0xFF808896) : const Color(0xFF818894),
+        hairline: dark ? const Color(0xFF333740) : const Color(0xFFE4E6EB),
+        brand: dark ? const Color(0xFFEF7183) : const Color(0xFFDC4257),
+        brandStrong: const Color(0xFFD74E66),
+        accentSoft: dark ? const Color(0xFF3C2630) : const Color(0xFFFCE9EC),
+        accentText: dark ? const Color(0xFFEF7183) : const Color(0xFFBC3047),
+      );
+    }
     final ThemeData base = ThemeData(
       useMaterial3: true,
       brightness: brightness,

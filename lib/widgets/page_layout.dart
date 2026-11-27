@@ -1,9 +1,9 @@
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'desktop_scope.dart';
 
 /// Horizontal page padding that keeps content centered and capped at 720dp on
 /// tablets while staying at 16dp on phones.
@@ -11,25 +11,32 @@ import '../theme/app_colors.dart';
 /// 移动端（含平板）维持原 720dp 封顶不变。
 double horizontalPagePadding(BuildContext context) {
   final double width = MediaQuery.sizeOf(context).width;
-  final double maxContentWidth = Platform.isWindows
-      ? 1200
+  final double maxContentWidth = isWindowsDesktop
+      ? 1440
       : AppTokens.maxContentWidth;
-  if (width > maxContentWidth + AppTokens.pagePadding * 2) {
+  final padding = isWindowsDesktop
+      ? (width < 600 ? 16.0 : 28.0)
+      : AppTokens.pagePadding;
+  if (width > maxContentWidth + padding * 2) {
     return (width - maxContentWidth) / 2;
   }
-  return AppTokens.pagePadding;
+  return padding;
 }
 
 /// Page content width after [horizontalPagePadding], floored at zero so the
 /// first frame (viewport metrics still empty) cannot yield negative grid
 /// extents.
 double pageContentWidth(BuildContext context) {
-  return math.max(0, MediaQuery.sizeOf(context).width - horizontalPagePadding(context) * 2);
+  return math.max(
+    0,
+    MediaQuery.sizeOf(context).width - horizontalPagePadding(context) * 2,
+  );
 }
 
 /// Responsive column count for the poster grid.
 /// 宽窗（桌面）阶梯放宽到 6 列，海报尺寸保持接近移动端的观感。
 int dramaGridColumns(double contentWidth) {
+  if (isWindowsDesktop) return (contentWidth / 170).floor().clamp(2, 8);
   if (contentWidth < 300) {
     return 2;
   }
@@ -44,3 +51,6 @@ int dramaGridColumns(double contentWidth) {
   }
   return 3;
 }
+
+double dramaCardTextHeight(BuildContext context) =>
+    14 + MediaQuery.textScalerOf(context).scale(48);

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models/drama.dart';
+import '../data/local/watch_store.dart';
+import '../providers/watch_providers.dart';
 import '../theme/app_colors.dart';
 import 'app_pill_button.dart';
 import 'poster_artwork.dart';
+import 'desktop_scope.dart';
 
 /// 看剧流单页：视频（未就绪时封面兜底）+ 底部剧集信息 + 看全集。
 class WatchFeedPage extends StatelessWidget {
@@ -19,6 +23,8 @@ class WatchFeedPage extends StatelessWidget {
     required this.isLast,
     required this.onTogglePlay,
     required this.onOpenFull,
+    this.onPrevious,
+    this.onNext,
   });
 
   final Drama drama;
@@ -33,17 +39,133 @@ class WatchFeedPage extends StatelessWidget {
   final bool isLast;
   final VoidCallback onTogglePlay;
   final VoidCallback onOpenFull;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
 
   /// 真实 feed 的 tags 常只有频道名（如「推荐」），过滤掉避免重复。
   String get _tags => drama.tags
       .where(
-        (String tag) =>
-            tag.isNotEmpty && tag != '推荐' && tag != drama.category,
+        (String tag) => tag.isNotEmpty && tag != '推荐' && tag != drama.category,
       )
       .join(' · ');
 
   @override
   Widget build(BuildContext context) {
+    if (!isWindowsDesktop) return _buildMedia(context);
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final wide = bounds.maxWidth >= 760;
+        return Row(
+          children: [
+            Expanded(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: 9 / 16,
+                  child: _buildMedia(context, showInfo: !wide),
+                ),
+              ),
+            ),
+            Offstage(
+              offstage: !wide,
+              child: SizedBox(width: 300, child: _desktopInfo(context)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _desktopInfo(BuildContext context) => Consumer(
+    builder: (context, ref, _) {
+      final favorite = ref.watch(isFavoriteProvider(drama.id));
+      return Container(
+        key: const ValueKey('desktop-feed-info'),
+        color: const Color(0xFF20232B),
+        child: ListView(
+          padding: const EdgeInsets.all(26),
+          children: [
+            const SizedBox(height: 40),
+            Text(
+              drama.title,
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              episodeCount > 0
+                  ? '全 $episodeCount 集 · ${drama.category}'
+                  : drama.category,
+              style: const TextStyle(fontSize: 12, color: Colors.white60),
+            ),
+            if (_tags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                _tags,
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 20),
+            Text(
+              drama.description,
+              style: const TextStyle(
+                color: Colors.white70,
+                height: 1.8,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 25),
+            FilledButton.icon(
+              onPressed: onOpenFull,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('看全集'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () => ref
+                  .read(favoritesProvider.notifier)
+                  .toggleFavorite(snapshotFromDrama(drama)),
+              icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
+              label: Text(favorite ? '已收藏' : '收藏'),
+            ),
+            const SizedBox(height: 28),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: '上一部',
+                  onPressed: onPrevious,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_up,
+                    color: Colors.white70,
+                  ),
+                ),
+                const SizedBox(width: 24),
+                IconButton(
+                  tooltip: '下一部',
+                  onPressed: isLast ? null : onNext,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down,
+                    color: Colors.white70,
+                  ),
+                ),
+              ],
+            ),
+            const Center(
+              child: Text(
+                '滚轮或上下滑动切换',
+                style: TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  Widget _buildMedia(BuildContext context, {bool showInfo = true}) {
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -57,6 +179,7 @@ class WatchFeedPage extends StatelessWidget {
             child: IgnorePointer(
               child: Center(
                 child: Video(
+                  key: ObjectKey(controller),
                   controller: controller!,
                   controls: NoVideoControls,
                   fit: BoxFit.contain,
@@ -68,10 +191,7 @@ class WatchFeedPage extends StatelessWidget {
         if (controller != null && !ready)
           Positioned.fill(
             child: IgnorePointer(
-              child: PosterArtwork(
-                drama: drama,
-                variant: PosterVariant.full,
-              ),
+              child: PosterArtwork(drama: drama, variant: PosterVariant.full),
             ),
           ),
         Positioned.fill(
@@ -121,102 +241,103 @@ class WatchFeedPage extends StatelessWidget {
               );
             },
           ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  drama.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    height: 1.2,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  episodeCount > 0
-                      ? '全$episodeCount集 · ${drama.category}'
-                      : drama.category,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.3,
-                    color: Colors.white.withValues(alpha: 0.72),
-                  ),
-                ),
-                if (_tags.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 5),
+        if (showInfo)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
                   Text(
-                    _tags,
+                    drama.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      height: 1.2,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    episodeCount > 0
+                        ? '全$episodeCount集 · ${drama.category}'
+                        : drama.category,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 12,
                       height: 1.3,
-                      color: Colors.white.withValues(alpha: 0.52),
+                      color: Colors.white.withValues(alpha: 0.72),
                     ),
                   ),
-                ],
-                const SizedBox(height: 10),
-                Text(
-                  drama.description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.6,
-                    color: Colors.white.withValues(alpha: 0.72),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: <Widget>[
-                    AppPillButton(
-                      label: '看全集',
-                      icon: Icons.play_arrow_rounded,
-                      height: 46,
-                      radius: 14,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      horizontalPadding: 22,
-                      onPressed: onOpenFull,
+                  if (_tags.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 5),
+                    Text(
+                      _tags,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.3,
+                        color: Colors.white.withValues(alpha: 0.52),
+                      ),
                     ),
-                    const SizedBox(width: 14),
-                    if (!isLast)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.keyboard_arrow_up_rounded,
-                            size: 16,
-                            color: Colors.white.withValues(alpha: 0.50),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '上滑看下一部',
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.2,
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    drama.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.6,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: <Widget>[
+                      AppPillButton(
+                        label: '看全集',
+                        icon: Icons.play_arrow_rounded,
+                        height: 46,
+                        radius: 14,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        horizontalPadding: 22,
+                        onPressed: onOpenFull,
+                      ),
+                      const SizedBox(width: 14),
+                      if (!isLast)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.keyboard_arrow_up_rounded,
+                              size: 16,
                               color: Colors.white.withValues(alpha: 0.50),
                             ),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              ],
+                            const SizedBox(width: 3),
+                            Text(
+                              '上滑看下一部',
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.2,
+                                color: Colors.white.withValues(alpha: 0.50),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

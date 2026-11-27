@@ -8,6 +8,7 @@ import '../widgets/ambient_glow.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/page_header.dart';
 import '../widgets/page_layout.dart';
+import '../widgets/desktop_scope.dart';
 import '../widgets/poster_artwork.dart';
 import '../widgets/underline_tabs.dart';
 import 'drama_detail_screen.dart';
@@ -183,7 +184,9 @@ class _RankScreenState extends ConsumerState<RankScreen> {
 
     // 桌面宽窗多列：榜单行 2-3 列并排，避免整行只放一个条目。
     final double width = MediaQuery.sizeOf(context).width;
-    final int columns = width >= 1160 ? 3 : (width >= 720 ? 2 : 1);
+    final int columns = isWindowsDesktop
+        ? (width >= 720 ? 2 : 1)
+        : (width >= 1160 ? 3 : (width >= 720 ? 2 : 1));
 
     return <Widget>[
       SliverPadding(

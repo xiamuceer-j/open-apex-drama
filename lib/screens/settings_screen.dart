@@ -16,6 +16,8 @@ import 'about_screen.dart';
 import 'placeholder_screen.dart';
 import 'sdk_debug_screen.dart';
 import 'webdav_sync_screen.dart';
+import 'desktop_settings.dart';
+import '../widgets/desktop_scope.dart';
 
 /// 隐藏调试入口：仅当昵称精确等于该值时展示「SDK 调试」。
 const String _debugNickname = '上玄';
@@ -51,10 +53,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _loadVersion() async {
-    final PackageInfo info = await PackageInfo.fromPlatform();
-    if (mounted) {
-      setState(() => _currentVersion = info.version);
-    }
+    try {
+      final PackageInfo info = await PackageInfo.fromPlatform();
+      if (mounted) setState(() => _currentVersion = info.version);
+    } catch (_) {}
   }
 
   /// 检查更新：GitHub Release latest 对比当前版本，有新版弹窗引导浏览器下载。
@@ -103,6 +105,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (isWindowsDesktop) return const DesktopSettings();
     final AppColors colors = context.colors;
     final double horizontal = horizontalPagePadding(context);
     final WebDavSyncState? syncState = ref.watch(webDavSyncProvider).value;
@@ -222,22 +225,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       ValueListenableBuilder<UserProfile>(
                         valueListenable: profileNotifier,
-                        builder: (BuildContext context, UserProfile profile, _) {
-                          // 默认隐藏调试入口，仅「上玄」可见。
-                          if (profile.nickname.trim() != _debugNickname) {
-                            return const SizedBox.shrink();
-                          }
-                          return SettingTile(
-                            icon: Icons.bug_report_outlined,
-                            title: 'SDK 调试',
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (BuildContext context) =>
-                                    const SdkDebugScreen(),
-                              ),
-                            ),
-                          );
-                        },
+                        builder:
+                            (BuildContext context, UserProfile profile, _) {
+                              // 默认隐藏调试入口，仅「上玄」可见。
+                              if (profile.nickname.trim() != _debugNickname) {
+                                return const SizedBox.shrink();
+                              }
+                              return SettingTile(
+                                icon: Icons.bug_report_outlined,
+                                title: 'SDK 调试',
+                                onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (BuildContext context) =>
+                                        const SdkDebugScreen(),
+                                  ),
+                                ),
+                              );
+                            },
                       ),
                       SettingTile(
                         icon: Icons.info_outline_rounded,

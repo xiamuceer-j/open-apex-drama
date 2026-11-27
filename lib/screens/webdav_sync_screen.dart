@@ -20,7 +20,8 @@ Future<void> openWebDavSync(BuildContext context) {
 }
 
 class WebDavSyncScreen extends ConsumerStatefulWidget {
-  const WebDavSyncScreen({super.key});
+  const WebDavSyncScreen({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   ConsumerState<WebDavSyncScreen> createState() => _WebDavSyncScreenState();
@@ -43,9 +44,7 @@ class _WebDavSyncScreenState extends ConsumerState<WebDavSyncScreen> {
   }
 
   Future<void> _loadSettings() async {
-    final WebDavSyncState syncState = await ref.read(
-      webDavSyncProvider.future,
-    );
+    final WebDavSyncState syncState = await ref.read(webDavSyncProvider.future);
     if (!mounted) {
       return;
     }
@@ -115,7 +114,10 @@ class _WebDavSyncScreenState extends ConsumerState<WebDavSyncScreen> {
     return true;
   }
 
-  Future<bool> _saveConfig({bool autoSync = true, bool showToast = true}) async {
+  Future<bool> _saveConfig({
+    bool autoSync = true,
+    bool showToast = true,
+  }) async {
     if (!_validateDraft()) {
       return false;
     }
@@ -134,9 +136,7 @@ class _WebDavSyncScreenState extends ConsumerState<WebDavSyncScreen> {
     }
     setState(() => _testing = true);
     try {
-      await ref
-          .read(webDavSyncProvider.notifier)
-          .testConnection(_draftConfig);
+      await ref.read(webDavSyncProvider.notifier).testConnection(_draftConfig);
       _toast('连接成功');
     } on WebDavException catch (error) {
       _toast(error.message);
@@ -213,7 +213,9 @@ class _WebDavSyncScreenState extends ConsumerState<WebDavSyncScreen> {
   @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
-    final double horizontal = horizontalPagePadding(context);
+    final double horizontal = widget.embedded
+        ? 0
+        : horizontalPagePadding(context);
     final AsyncValue<WebDavSyncState> asyncState = ref.watch(
       webDavSyncProvider,
     );
@@ -224,7 +226,7 @@ class _WebDavSyncScreenState extends ConsumerState<WebDavSyncScreen> {
       body: AmbientGlow(
         child: Column(
           children: <Widget>[
-            const PageHeader(title: 'WebDAV 云同步'),
+            if (!widget.embedded) const PageHeader(title: 'WebDAV 云同步'),
             Expanded(
               child: !_initialized || syncState == null
                   ? const Center(child: CircularProgressIndicator())
@@ -800,19 +802,13 @@ class _HelpSection extends StatelessWidget {
       '通用 WebDAV',
       'Nextcloud、群晖、Alist 等服务商也可以使用：填写其 WebDAV 地址与账号即可，远程文件夹不存在时会自动创建。',
     ),
-    (
-      '安全与隐私',
-      '账号与应用密码只保存在本机；云端只存放一个 watch-sync.json，内容为剧名、集数与播放进度，不含任何账号信息。',
-    ),
+    ('安全与隐私', '账号与应用密码只保存在本机；云端只存放一个 watch-sync.json，内容为剧名、集数与播放进度，不含任何账号信息。'),
     (
       '多设备合并',
       '同一部剧按「最近观看 / 收藏时间」自动取较新的一份；取消收藏与删除记录会以删除标记同步，不会被旧设备「复活」。'
           '选择「以本地为准覆盖云端」时不合并，直接用本机数据替换云端文件。',
     ),
-    (
-      '免费额度',
-      '坚果云免费账号对上传流量与请求次数有限制。观看进度会随播放持续更新，频繁同步建议选择「每天自动同步」。',
-    ),
+    ('免费额度', '坚果云免费账号对上传流量与请求次数有限制。观看进度会随播放持续更新，频繁同步建议选择「每天自动同步」。'),
   ];
 
   @override

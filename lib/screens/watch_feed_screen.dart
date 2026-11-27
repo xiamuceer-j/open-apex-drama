@@ -150,9 +150,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   Future<void> _ensureCurrent(Drama drama) async {
-    if (!widget.active ||
-        !_autoplayAllowed ||
-        _failed.contains(drama.id)) {
+    if (!widget.active || !_autoplayAllowed || _failed.contains(drama.id)) {
       return;
     }
     if (_current?.dramaId == drama.id && _current!.ready) {
@@ -318,7 +316,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         orElse: () => episodes.first,
       );
       final PlaybackBundle bundle = await repo.resolve(first.id);
-      final StreamInfo? stream = bundle.preferred ??
+      final StreamInfo? stream =
+          bundle.preferred ??
           (bundle.streams.isEmpty ? null : bundle.streams.first);
       if (stream == null || stream.url.isEmpty) {
         return null;
@@ -343,10 +342,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
   }
 
-  Future<bool> _openMedia(
-    _FeedMedia media, {
-    required bool autoplay,
-  }) async {
+  Future<bool> _openMedia(_FeedMedia media, {required bool autoplay}) async {
     try {
       // 页面已先挂上 Video/Surface，再 open。
       await WidgetsBinding.instance.endOfFrame;
@@ -397,9 +393,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
     final Drama drama = _feed[index];
     final _FeedMedia? promoted = _next;
-    if (promoted != null &&
-        promoted.dramaId == drama.id &&
-        promoted.ready) {
+    if (promoted != null && promoted.dramaId == drama.id && promoted.ready) {
       final _FeedMedia? old = _current;
       _current = promoted;
       _next = null;
@@ -446,7 +440,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     final Drama target = count > 0 && count != drama.episodes
         ? _withEpisodeCount(drama, count)
         : drama;
-    unawaited(_current?.player.pause());
+    await _current?.player.pause();
+    if (!mounted) return;
     final bool closedBySleepTimer = await openPlayer(
       context,
       target,
@@ -588,6 +583,18 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
                   isLast: page == total - 1,
                   onTogglePlay: _togglePlay,
                   onOpenFull: () => _openFull(drama),
+                  onPrevious: page > 0
+                      ? () => _controller.previousPage(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOut,
+                        )
+                      : null,
+                  onNext: page < total - 1
+                      ? () => _controller.nextPage(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOut,
+                        )
+                      : null,
                 );
               },
             ),

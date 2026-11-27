@@ -12,6 +12,7 @@ import '../widgets/app_pill_button.dart';
 import '../widgets/drama_card.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/page_layout.dart';
+import '../widgets/desktop_scope.dart';
 import '../widgets/poster_artwork.dart';
 import '../widgets/section_header.dart';
 import '../widgets/underline_tabs.dart';
@@ -57,7 +58,7 @@ class FollowingScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          '追剧',
+                          isWindowsDesktop ? '我的片库' : '追剧',
                           style: TextStyle(
                             fontSize: 26,
                             height: 1.2,
@@ -291,8 +292,11 @@ class _ContinueCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () =>
-                openPlayer(context, drama, episodeNumber: snapshot.lastEpisodeNumber),
+            onTap: () => openPlayer(
+              context,
+              drama,
+              episodeNumber: snapshot.lastEpisodeNumber,
+            ),
             child: AspectRatio(
               aspectRatio: 1.48,
               child: Stack(
@@ -494,7 +498,7 @@ class _FavoritesTab extends ConsumerWidget {
         crossAxisCount: columns,
         mainAxisSpacing: 18,
         crossAxisSpacing: 11,
-        mainAxisExtent: cardWidth * 4 / 3 + 62,
+        mainAxisExtent: cardWidth * 4 / 3 + dramaCardTextHeight(context),
       ),
       itemCount: favorites.length,
       itemBuilder: (BuildContext context, int index) {
@@ -547,9 +551,8 @@ class _HistoryTab extends ConsumerWidget {
               ),
               const Spacer(),
               TextButton(
-                onPressed: () => ref
-                    .read(historyProvider.notifier)
-                    .clearHistory(),
+                onPressed: () =>
+                    ref.read(historyProvider.notifier).clearHistory(),
                 style: TextButton.styleFrom(
                   foregroundColor: colors.textTertiary,
                   padding: const EdgeInsets.symmetric(horizontal: 6),

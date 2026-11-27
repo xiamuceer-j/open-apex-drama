@@ -25,92 +25,96 @@ class DramaCard extends StatelessWidget {
         : drama.category;
     return Semantics(
       button: true,
-      label: '${drama.title}，${drama.metaLabel}'
+      label:
+          '${drama.title}，${drama.metaLabel}'
           '${drama.seasonCount > 1 ? '，共${drama.seasonCount}季' : ''}'
           '${drama.rating > 0 ? '，评分${drama.ratingLabel}' : ''}',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: colors.hairline.withValues(alpha: 0.7),
-                    width: 0.8,
+      child: Tooltip(
+        message: '查看详情：${drama.title}',
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: colors.hairline.withValues(alpha: 0.7),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: <Widget>[
+                        PosterArtwork(drama: drama),
+                        if (showBadge && drama.badge != null)
+                          Positioned(
+                            top: 7,
+                            left: 7,
+                            child: _Tag(
+                              label: drama.badge!,
+                              background: colors.brandStrong,
+                              foreground: colors.onBrand,
+                            ),
+                          ),
+                        // 上游 episodeCount 缺失（0）时隐藏角标，避免「全0集」。
+                        if (showBadge && drama.episodes > 0)
+                          Positioned(
+                            left: 7,
+                            bottom: 7,
+                            child: _Tag(
+                              label: '全${drama.episodes}集',
+                              background: Colors.black.withValues(alpha: 0.52),
+                              foreground: Colors.white.withValues(alpha: 0.92),
+                            ),
+                          ),
+                        // 多季剧在卡片上直接标总季数，避免用户以为只搜到一季。
+                        if (showBadge && drama.seasonCount > 1)
+                          Positioned(
+                            right: 7,
+                            bottom: 7,
+                            child: _Tag(
+                              label: '共${drama.seasonCount}季',
+                              background: colors.brandStrong,
+                              foreground: colors.onBrand,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      PosterArtwork(drama: drama),
-                      if (showBadge && drama.badge != null)
-                        Positioned(
-                          top: 7,
-                          left: 7,
-                          child: _Tag(
-                            label: drama.badge!,
-                            background: colors.brandStrong,
-                            foreground: colors.onBrand,
-                          ),
-                        ),
-                      // 上游 episodeCount 缺失（0）时隐藏角标，避免「全0集」。
-                      if (showBadge && drama.episodes > 0)
-                        Positioned(
-                          left: 7,
-                          bottom: 7,
-                          child: _Tag(
-                            label: '全${drama.episodes}集',
-                            background: Colors.black.withValues(alpha: 0.52),
-                            foreground: Colors.white.withValues(alpha: 0.92),
-                          ),
-                        ),
-                      // 多季剧在卡片上直接标总季数，避免用户以为只搜到一季。
-                      if (showBadge && drama.seasonCount > 1)
-                        Positioned(
-                          right: 7,
-                          bottom: 7,
-                          child: _Tag(
-                            label: '共${drama.seasonCount}季',
-                            background: colors.brandStrong,
-                            foreground: colors.onBrand,
-                          ),
-                        ),
-                    ],
-                  ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                drama.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.32,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
                 ),
               ),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              drama.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13.5,
-                height: 1.32,
-                fontWeight: FontWeight.w600,
-                color: colors.textPrimary,
+              const SizedBox(height: 2),
+              Text(
+                metaLine,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.25,
+                  color: colors.textTertiary,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              metaLine,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.25,
-                color: colors.textTertiary,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

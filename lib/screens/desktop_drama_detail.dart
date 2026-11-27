@@ -1,0 +1,348 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../data/local/watch_store.dart';
+import '../models/drama.dart';
+import '../models/playback.dart';
+import '../models/series_detail.dart';
+import '../providers/data_providers.dart';
+import '../providers/watch_providers.dart';
+import '../services/drama_share.dart';
+import '../theme/app_colors.dart';
+import '../widgets/drama_card.dart';
+import '../widgets/episode_button.dart';
+import '../widgets/page_header.dart';
+import '../widgets/page_layout.dart';
+import '../widgets/poster_artwork.dart';
+import 'drama_detail_screen.dart';
+import 'player_screen.dart';
+
+class DesktopDramaDetail extends ConsumerStatefulWidget {
+  const DesktopDramaDetail({super.key, required this.drama});
+  final Drama drama;
+  @override
+  ConsumerState<DesktopDramaDetail> createState() => _DesktopDramaDetailState();
+}
+
+class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
+  String? _selectedSeason;
+  bool _expandedDescription = false;
+  bool _allEpisodes = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final asyncDetail = ref.watch(seriesDetailProvider(widget.drama.id));
+    final detail = asyncDetail.value;
+    final drama = detail?.drama ?? widget.drama;
+    final seasons = detail?.isMultiSeason == true
+        ? detail!.seasons
+        : <SeasonInfo>[];
+    final history = ref.watch(historyProvider).value ?? <WatchSnapshot>[];
+    final ids = {drama.id, ...seasons.map((s) => s.seriesId)};
+    final latest = history.where((h) => ids.contains(h.seriesId)).firstOrNull;
+    final season =
+        seasons
+            .where((s) => s.seriesId == (_selectedSeason ?? latest?.seriesId))
+            .firstOrNull ??
+        detail?.currentSeason;
+    final activeDrama = dramaForSeason(drama, seasons.isEmpty ? null : season);
+    final record = history
+        .where((h) => h.seriesId == activeDrama.id)
+        .firstOrNull;
+    final episodesAsync = ref.watch(episodesProvider(activeDrama.id));
+    final episodes = episodesAsync.value ?? <EpisodeInfo>[];
+    final total = episodes.length;
+    final resume = (record?.lastEpisodeNumber ?? 1).clamp(
+      1,
+      total > 0 ? total : 1,
+    );
+    final canPlay = episodes.isNotEmpty && episodes[resume - 1].playable;
+    final isFavorite = ref.watch(isFavoriteProvider(drama.id));
+    Future<void> play(int number) async {
+      if (number < 1 ||
+          number > episodes.length ||
+          !episodes[number - 1].playable) {
+        return;
+      }
+      await openPlayer(
+        context,
+        activeDrama,
+        episodeNumber: number,
+        assumePlayable: true,
+      );
+    }
+
+    final playButton = FilledButton.icon(
+      onPressed: canPlay ? () => play(resume) : null,
+      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+      label: Text(record?.isInProgress == true ? '继续播放 · 第 $resume 集' : '立即播放'),
+    );
+    final summary = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          drama.title,
+          style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final tag in {
+              ...drama.tags,
+              drama.category,
+            }.where((t) => t.isNotEmpty))
+              Chip(label: Text(tag, style: const TextStyle(fontSize: 11))),
+            if (activeDrama.episodes > 0)
+              Chip(
+                label: Text(
+                  '全 ${activeDrama.episodes} 集',
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+          ],
+        ),
+        if (drama.description.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            drama.description,
+            maxLines: _expandedDescription ? null : 3,
+            overflow: _expandedDescription ? null : TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.8,
+              color: colors.textSecondary,
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                setState(() => _expandedDescription = !_expandedDescription),
+            child: Text(
+              _expandedDescription ? '收起简介' : '展开简介',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+        ],
+        if (record != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              '上次看到第 ${record.lastEpisodeNumber} 集 · ${record.percentLabel}',
+              style: TextStyle(fontSize: 12, color: colors.textSecondary),
+            ),
+          ),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            playButton,
+            OutlinedButton.icon(
+              onPressed: () => ref
+                  .read(favoritesProvider.notifier)
+                  .toggleFavorite(snapshotFromDrama(drama)),
+              icon: Icon(
+                isFavorite ? Icons.favorite : Icons.favorite_border,
+                size: 18,
+              ),
+              label: Text(isFavorite ? '已收藏' : '收藏'),
+            ),
+            IconButton(
+              tooltip: '分享',
+              onPressed: () => DramaShare.share(context, drama.title),
+              icon: const Icon(Icons.ios_share_rounded, size: 19),
+            ),
+          ],
+        ),
+      ],
+    );
+    final related = detail?.recommend ?? <Drama>[];
+    return Scaffold(
+      backgroundColor: colors.page,
+      body: Column(
+        children: [
+          const PageHeader(title: '剧集详情'),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final horizontal = horizontalPagePadding(context);
+                final width = bounds.maxWidth - horizontal * 2;
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(horizontal, 16, horizontal, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: width >= 600 ? 190 : 100,
+                            child: AspectRatio(
+                              aspectRatio: 3 / 4,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: PosterArtwork(
+                                  drama: drama,
+                                  variant: PosterVariant.full,
+                                ),
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: width >= 600 ? 30 : 16),
+                          Expanded(child: summary),
+                        ],
+                      ),
+                      if (asyncDetail.hasError)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 18),
+                          child: TextButton.icon(
+                            onPressed: () => ref.invalidate(
+                              seriesDetailProvider(widget.drama.id),
+                            ),
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('详情加载失败，重试'),
+                          ),
+                        ),
+                      const SizedBox(height: 26),
+                      Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: colors.surface,
+                          border: Border.all(color: colors.hairline),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              '选集',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (seasons.length > 1)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 14),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final s in seasons)
+                                      ChoiceChip(
+                                        label: Text(
+                                          s.index > 0
+                                              ? '第 ${s.index} 季'
+                                              : s.title,
+                                        ),
+                                        selected: s.seriesId == activeDrama.id,
+                                        onSelected: (_) => setState(() {
+                                          _selectedSeason = s.seriesId;
+                                          _allEpisodes = false;
+                                        }),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            const SizedBox(height: 16),
+                            if (episodesAsync.isLoading)
+                              const LinearProgressIndicator()
+                            else if (episodesAsync.hasError)
+                              TextButton(
+                                onPressed: () => ref.invalidate(
+                                  episodesProvider(activeDrama.id),
+                                ),
+                                child: const Text('分集加载失败，重试'),
+                              )
+                            else if (episodes.isEmpty)
+                              Text(
+                                '该季暂未开播',
+                                style: TextStyle(color: colors.textSecondary),
+                              )
+                            else
+                              LayoutBuilder(
+                                builder: (context, box) {
+                                  final columns = (box.maxWidth / 66)
+                                      .floor()
+                                      .clamp(4, 12);
+                                  final buttonWidth =
+                                      (box.maxWidth - (columns - 1) * 8) /
+                                      columns;
+                                  final visible = _allEpisodes
+                                      ? episodes
+                                      : episodes.take(30);
+                                  return Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      for (final episode in visible)
+                                        EpisodeButton(
+                                          number: episode.number,
+                                          selected: episode.number == resume,
+                                          enabled: episode.playable,
+                                          width: buttonWidth,
+                                          onPressed: () => play(episode.number),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            if (!_allEpisodes && total > 30)
+                              Center(
+                                child: TextButton(
+                                  onPressed: () =>
+                                      setState(() => _allEpisodes = true),
+                                  child: Text('展开全部 $total 集'),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (related.isNotEmpty) ...[
+                        const SizedBox(height: 28),
+                        Text(
+                          detail?.recommendTitle ?? '你可能也喜欢',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        LayoutBuilder(
+                          builder: (context, box) {
+                            final columns = dramaGridColumns(box.maxWidth);
+                            final cardWidth =
+                                (box.maxWidth - (columns - 1) * 16) / columns;
+                            return Wrap(
+                              spacing: 16,
+                              runSpacing: 18,
+                              children: [
+                                for (final d in related.take(columns * 2))
+                                  SizedBox(
+                                    width: cardWidth,
+                                    height:
+                                        cardWidth * 4 / 3 +
+                                        dramaCardTextHeight(context),
+                                    child: DramaCard(
+                                      drama: d,
+                                      onTap: () => openDramaDetail(context, d),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

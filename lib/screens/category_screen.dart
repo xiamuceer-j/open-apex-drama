@@ -12,6 +12,7 @@ import '../widgets/app_pill_button.dart';
 import '../widgets/drama_card.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/page_layout.dart';
+import '../widgets/desktop_scope.dart';
 import '../widgets/soft_chip.dart';
 import 'drama_detail_screen.dart';
 import 'search_screen.dart';
@@ -26,25 +27,26 @@ class CategoryScreen extends ConsumerStatefulWidget {
 class _CategoryScreenState extends ConsumerState<CategoryScreen> {
   /// 筛选行收纳：默认只露出第一组（体裁），其余收起、可一键展开。
   bool _filtersExpanded = false;
+
   /// 各筛选组选中的 value 集合；缺失或为空表示该组停留在「全部」（第一项）。
   final Map<String, Set<String>> _selected = <String, Set<String>>{};
+
   /// 「加载更多」追加的后续页（firstPage 由 filterResultProvider 缓存）。
   List<Drama> _more = const <Drama>[];
   String _moreCursor = '';
   bool _moreHasMore = false;
+
   /// 追加页所属的 selectionsKey：与当前 key 不一致即过期，不参与展示。
   String? _moreFor;
   bool _loadingMore = false;
+
   /// 递增代数：切换筛选条件后，旧「加载更多」请求的结果一律作废。
   int _pagingGeneration = 0;
 
   /// 追加页 + 首页合并后的列表（追加页过期时只展示首页）。
   List<Drama> _mergedDramas(DramaPage? firstPage, String selectionsKey) {
     final bool chained = _moreFor == selectionsKey;
-    return <Drama>[
-      ...?firstPage?.items,
-      if (chained) ..._more,
-    ];
+    return <Drama>[...?firstPage?.items, if (chained) ..._more];
   }
 
   void _resetPaging() {
@@ -127,13 +129,14 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     if (hasAll) {
       return group.options;
     }
-    return <(String, String)>[
-      ('全部', ''),
-      ...group.options,
-    ];
+    return <(String, String)>[('全部', ''), ...group.options];
   }
 
-  bool _isSelected(FilterGroupData group, List<(String, String)> options, int index) {
+  bool _isSelected(
+    FilterGroupData group,
+    List<(String, String)> options,
+    int index,
+  ) {
     final Set<String>? values = _selected[group.key];
     if (values == null || values.isEmpty) {
       return index == 0;
@@ -141,7 +144,11 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     return values.contains(options[index].$2);
   }
 
-  void _toggle(FilterGroupData group, List<(String, String)> options, int index) {
+  void _toggle(
+    FilterGroupData group,
+    List<(String, String)> options,
+    int index,
+  ) {
     final String value = options[index].$2;
     setState(() {
       _resetPaging();
@@ -168,10 +175,11 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
   String _selectionsKey(List<FilterGroupData> groups) {
     final List<String> pairs = <String>[];
     for (final FilterGroupData group in groups) {
-      final List<String> values = (_selected[group.key] ?? const <String>{})
-          .where((String value) => value.isNotEmpty)
-          .toList()
-        ..sort();
+      final List<String> values =
+          (_selected[group.key] ?? const <String>{})
+              .where((String value) => value.isNotEmpty)
+              .toList()
+            ..sort();
       if (values.isEmpty) {
         continue;
       }
@@ -203,7 +211,8 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     final int dramaColumns = dramaGridColumns(contentWidth);
     final double dramaWidth =
         (contentWidth - (dramaColumns - 1) * 11) / dramaColumns;
-    final double dramaExtent = dramaWidth * 4 / 3 + 62;
+    final double dramaExtent =
+        dramaWidth * 4 / 3 + dramaCardTextHeight(context);
 
     final AsyncValue<List<FilterGroupData>> panelAsync = ref.watch(
       filterPanelProvider,
@@ -239,7 +248,7 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Text(
-                            '分类',
+                            isWindowsDesktop ? '剧库' : '分类',
                             style: TextStyle(
                               fontSize: 26,
                               height: 1.2,
@@ -300,6 +309,18 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                           ),
                         ),
                       ),
+                      if (isWindowsDesktop && !showingAll)
+                        IconButton(
+                          tooltip: '清除筛选',
+                          icon: const Icon(
+                            Icons.filter_alt_off_outlined,
+                            size: 19,
+                          ),
+                          onPressed: () => setState(() {
+                            _selected.clear();
+                            _resetPaging();
+                          }),
+                        ),
                       if (!resultLoading) ...<Widget>[
                         const SizedBox(width: 12),
                         Text(

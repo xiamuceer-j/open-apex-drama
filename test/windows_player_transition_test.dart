@@ -587,4 +587,48 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
+
+  testWidgets('Windows episode panel selection and resizing keep the session', (
+    tester,
+  ) async {
+    await open(tester);
+    final active = players.first;
+    active.tickPosition(const Duration(seconds: 37));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('desktop-episode-panel')).hitTestable(),
+      findsOneWidget,
+    );
+    tester.view.physicalSize = const Size(900, 720);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('desktop-episode-panel')).hitTestable(),
+      findsNothing,
+    );
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pump();
+    expect(players, hasLength(1));
+    expect(active.state.position.inSeconds, 37);
+    expect(active.state.playing, isTrue);
+    await tester.tap(find.byTooltip('关闭选集面板'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await settle(tester);
+    expect(
+      find.byKey(const ValueKey('desktop-episode-panel')).hitTestable(),
+      findsNothing,
+    );
+    await tester.tap(find.byTooltip('展开选集面板'));
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('desktop-episode-panel')),
+        matching: find.byTooltip('第 3 集'),
+      ),
+    );
+    await settle(tester);
+    expect(find.textContaining('第3集'), findsWidgets);
+    expect(players.last.state.playing, isTrue);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }

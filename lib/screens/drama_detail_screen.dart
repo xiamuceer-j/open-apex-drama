@@ -20,6 +20,8 @@ import '../widgets/section_header.dart';
 import '../widgets/underline_tabs.dart';
 import 'placeholder_screen.dart';
 import 'player_screen.dart';
+import 'desktop_drama_detail.dart';
+import '../widgets/desktop_scope.dart';
 
 Future<void> openDramaDetail(BuildContext context, Drama drama) {
   return Navigator.of(context).push(
@@ -62,10 +64,12 @@ class _DramaDetailScreenState extends ConsumerState<DramaDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (isWindowsDesktop) return DesktopDramaDetail(drama: widget.drama);
     // 详情聚合（完整数据 + 多季 + 相关推荐）；加载中/失败时沿用传入的剧，
     // 页面始终有内容可看，不闪空也不白屏。
-    final AsyncValue<SeriesDetailData> detailAsync =
-        ref.watch(seriesDetailProvider(widget.drama.id));
+    final AsyncValue<SeriesDetailData> detailAsync = ref.watch(
+      seriesDetailProvider(widget.drama.id),
+    );
     final SeriesDetailData? detail = detailAsync.value;
     final Drama drama = detail?.drama ?? widget.drama;
 
@@ -84,10 +88,12 @@ class _DramaDetailScreenState extends ConsumerState<DramaDetailScreen> {
 
     // 真实分集：多季剧按选中季的 seriesId 拉取，其余情况用剧 id；
     // 加载失败时回退到剧本身的集数字段。
-    final String episodesSeriesId =
-        showSeasons ? seasons[seasonIndex].seriesId : drama.id;
-    final AsyncValue<List<EpisodeInfo>> episodesAsync =
-        ref.watch(episodesProvider(episodesSeriesId));
+    final String episodesSeriesId = showSeasons
+        ? seasons[seasonIndex].seriesId
+        : drama.id;
+    final AsyncValue<List<EpisodeInfo>> episodesAsync = ref.watch(
+      episodesProvider(episodesSeriesId),
+    );
     // 收藏态与追剧页共用同一 store，状态天然联动。
     final bool isFavorite = ref.watch(isFavoriteProvider(drama.id));
     final double horizontal = horizontalPagePadding(context) < 20
@@ -238,14 +244,15 @@ class _DramaDetailScreenState extends ConsumerState<DramaDetailScreen> {
                                   itemCount: related.length,
                                   separatorBuilder: (BuildContext _, int _) =>
                                       const SizedBox(width: 11),
-                                  itemBuilder: (BuildContext context, int index) {
-                                    final Drama item = related[index];
-                                    return _RelatedCard(
-                                      drama: item,
-                                      onTap: () =>
-                                          openDramaDetail(context, item),
-                                    );
-                                  },
+                                  itemBuilder:
+                                      (BuildContext context, int index) {
+                                        final Drama item = related[index];
+                                        return _RelatedCard(
+                                          drama: item,
+                                          onTap: () =>
+                                              openDramaDetail(context, item),
+                                        );
+                                      },
                                 ),
                               ),
                             ],
@@ -302,58 +309,60 @@ class _SeasonRowState extends State<_SeasonRow> {
         if (event is! PointerScrollEvent || !_controller.hasClients) {
           return;
         }
-        final double target = (_controller.position.pixels +
-                event.scrollDelta.dy)
-            .clamp(0.0, _controller.position.maxScrollExtent);
+        final double target =
+            (_controller.position.pixels + event.scrollDelta.dy).clamp(
+              0.0,
+              _controller.position.maxScrollExtent,
+            );
         _controller.jumpTo(target);
       },
       child: SizedBox(
-      key: const Key('detail-season-row'),
-      height: 34,
-      child: ListView.separated(
-        controller: _controller,
-        scrollDirection: Axis.horizontal,
-        itemCount: widget.seasons.length,
-        separatorBuilder: (BuildContext _, int _) => const SizedBox(width: 8),
-        itemBuilder: (BuildContext context, int index) {
-          final SeasonInfo season = widget.seasons[index];
-          final bool selected = index == widget.selectedIndex;
-          return Semantics(
-            button: true,
-            selected: selected,
-            child: Material(
-              color: selected
-                  ? const Color(0xFFE6E4EA)
-                  : AppTokens.immersiveSurfaceRaised,
-              borderRadius: BorderRadius.circular(10),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => widget.onSelect(index),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Center(
-                    child: Text(
-                      season.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.1,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: selected
-                            ? AppTokens.immersiveAccentDeep
-                            : Colors.white.withValues(alpha: 0.72),
+        key: const Key('detail-season-row'),
+        height: 34,
+        child: ListView.separated(
+          controller: _controller,
+          scrollDirection: Axis.horizontal,
+          itemCount: widget.seasons.length,
+          separatorBuilder: (BuildContext _, int _) => const SizedBox(width: 8),
+          itemBuilder: (BuildContext context, int index) {
+            final SeasonInfo season = widget.seasons[index];
+            final bool selected = index == widget.selectedIndex;
+            return Semantics(
+              button: true,
+              selected: selected,
+              child: Material(
+                color: selected
+                    ? const Color(0xFFE6E4EA)
+                    : AppTokens.immersiveSurfaceRaised,
+                borderRadius: BorderRadius.circular(10),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => widget.onSelect(index),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Center(
+                      child: Text(
+                        season.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.1,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: selected
+                              ? AppTokens.immersiveAccentDeep
+                              : Colors.white.withValues(alpha: 0.72),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
-      ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -440,9 +449,7 @@ class _DetailTopBar extends StatelessWidget {
             tooltip: isFavorite ? '取消收藏' : '收藏',
             onPressed: onToggleFavorite,
             icon: Icon(
-              isFavorite
-                  ? Icons.star_rounded
-                  : Icons.star_outline_rounded,
+              isFavorite ? Icons.star_rounded : Icons.star_outline_rounded,
               size: 22,
               color: isFavorite
                   ? AppTokens.immersiveAccentBright
@@ -637,8 +644,9 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
   @override
   Widget build(BuildContext context) {
     final int total = widget.episodes?.length ?? widget.fallbackEpisodes;
-    final int visible =
-        _expanded || total <= _initialLimit ? total : _initialLimit;
+    final int visible = _expanded || total <= _initialLimit
+        ? total
+        : _initialLimit;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -688,7 +696,10 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
           Center(
             child: TextButton(
               onPressed: () => setState(() => _expanded = true),
-              child: Text('展开全部 $total 集', style: const TextStyle(fontSize: 12.5)),
+              child: Text(
+                '展开全部 $total 集',
+                style: const TextStyle(fontSize: 12.5),
+              ),
             ),
           ),
         ],

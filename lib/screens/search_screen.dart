@@ -23,9 +23,9 @@ import 'drama_detail_screen.dart';
 
 /// 搜索页入口：压栈全屏搜索页。
 Future<void> openSearch(BuildContext context) {
-  return Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (BuildContext _) => const SearchScreen()));
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (BuildContext _) => const SearchScreen()),
+  );
 }
 
 /// 搜索页三态：
@@ -33,7 +33,9 @@ Future<void> openSearch(BuildContext context) {
 /// 2. 输入中（350ms debounce 后）→ [suggestProvider] 联想词；
 /// 3. 已提交 → [searchResultProvider] 结果网格。
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.initialQuery = ''});
+
+  final String initialQuery;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -54,6 +56,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// 已提交的搜索词；与草稿一致时展示结果态。
   String _committed = '';
 
+  @override
+  void initState() {
+    super.initState();
+    final query = widget.initialQuery.trim();
+    if (query.isNotEmpty) {
+      _controller.text = query;
+      _draft = query;
+      _committed = query;
+    }
+  }
+
   Timer? _debounce;
 
   /// 追加的后续页（第一页来自 [searchResultProvider]）。
@@ -73,8 +86,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
-  bool get _showResults =>
-      _committed.isNotEmpty && _draft.trim() == _committed;
+  bool get _showResults => _committed.isNotEmpty && _draft.trim() == _committed;
 
   bool get _showSuggestions => !_showResults && _draft.trim().isNotEmpty;
 
@@ -394,17 +406,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             SliverPadding(
               padding: EdgeInsets.fromLTRB(horizontal + 6, 4, horizontal, 0),
               sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (BuildContext context, int index) {
-                    final SearchCandidate candidate = home.hotBoard[index];
-                    return _HotRow(
-                      rank: index + 1,
-                      candidate: candidate,
-                      onTap: () => _openCandidate(candidate),
-                    );
-                  },
-                  childCount: home.hotBoard.length,
-                ),
+                delegate: SliverChildBuilderDelegate((
+                  BuildContext context,
+                  int index,
+                ) {
+                  final SearchCandidate candidate = home.hotBoard[index];
+                  return _HotRow(
+                    rank: index + 1,
+                    candidate: candidate,
+                    onTap: () => _openCandidate(candidate),
+                  );
+                }, childCount: home.hotBoard.length),
               ),
             ),
         ],
@@ -465,16 +477,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           SliverPadding(
             padding: EdgeInsets.fromLTRB(horizontal + 6, 4, horizontal, 0),
             sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (BuildContext context, int index) {
-                  final String word = words[index];
-                  return _SuggestRow(
-                    word: word,
-                    onTap: () => _submit(word),
-                  );
-                },
-                childCount: words.length,
-              ),
+              delegate: SliverChildBuilderDelegate((
+                BuildContext context,
+                int index,
+              ) {
+                final String word = words[index];
+                return _SuggestRow(word: word, onTap: () => _submit(word));
+              }, childCount: words.length),
             ),
           ),
         ];
@@ -490,7 +499,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
     final int columns = dramaGridColumns(contentWidth);
     final double cardWidth = (contentWidth - (columns - 1) * 11) / columns;
-    final double itemExtent = cardWidth * 4 / 3 + 62;
+    final double itemExtent = cardWidth * 4 / 3 + dramaCardTextHeight(context);
     return async.when(
       loading: () => <Widget>[
         SliverPadding(
@@ -535,76 +544,76 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   '猜你喜欢 ${groups.suggested.length} 部'
             : '「$_committed」 · 找到 ${results.length} 部作品';
         return <Widget>[
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(horizontal, 8, horizontal, 0),
-            child: Text(
-              summary,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.3,
-                color: context.colors.textSecondary,
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(horizontal, 8, horizontal, 0),
+              child: Text(
+                summary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
+                  color: context.colors.textSecondary,
+                ),
               ),
             ),
           ),
-        ),
-        if (groups.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: EmptyState(
-                icon: Icons.search_off_rounded,
-                title: '没有找到相关短剧',
-                message: '换个关键词试试，或回到热搜榜看看大家在追什么',
-                actionLabel: '回到热搜榜',
-                onAction: _clear,
-              ),
-            ),
-          )
-        else ...<Widget>[
-          if (groups.matched.isNotEmpty)
-            _resultGrid(
-              horizontal: horizontal,
-              items: groups.matched,
-              columns: columns,
-              itemExtent: itemExtent,
-            ),
-          if (groups.suggested.isNotEmpty) ...<Widget>[
+          if (groups.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  horizontal,
-                  groups.matched.isEmpty ? 12 : 24,
-                  horizontal,
-                  0,
+                padding: const EdgeInsets.only(top: 14),
+                child: EmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: '没有找到相关短剧',
+                  message: '换个关键词试试，或回到热搜榜看看大家在追什么',
+                  actionLabel: '回到热搜榜',
+                  onAction: _clear,
                 ),
-                child: const SectionHeader(title: '猜你喜欢'),
               ),
-            ),
-            _resultGrid(
-              horizontal: horizontal,
-              items: groups.suggested,
-              columns: columns,
-              itemExtent: itemExtent,
-            ),
+            )
+          else ...<Widget>[
+            if (groups.matched.isNotEmpty)
+              _resultGrid(
+                horizontal: horizontal,
+                items: groups.matched,
+                columns: columns,
+                itemExtent: itemExtent,
+              ),
+            if (groups.suggested.isNotEmpty) ...<Widget>[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontal,
+                    groups.matched.isEmpty ? 12 : 24,
+                    horizontal,
+                    0,
+                  ),
+                  child: const SectionHeader(title: '猜你喜欢'),
+                ),
+              ),
+              _resultGrid(
+                horizontal: horizontal,
+                items: groups.suggested,
+                columns: columns,
+                itemExtent: itemExtent,
+              ),
+            ],
           ],
-        ],
-        if (hasMore)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 6),
-              child: Center(
-                child: AppPillButton(
-                  label: _loadingMore ? '加载中…' : '加载更多',
-                  onPressed: _loadingMore
-                      ? null
-                      : () => _loadMore(_committed, page),
+          if (hasMore)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 6),
+                child: Center(
+                  child: AppPillButton(
+                    label: _loadingMore ? '加载中…' : '加载更多',
+                    onPressed: _loadingMore
+                        ? null
+                        : () => _loadMore(_committed, page),
+                  ),
                 ),
               ),
             ),
-          ),
         ];
       },
     );
@@ -626,16 +635,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           crossAxisSpacing: 11,
           mainAxisExtent: itemExtent,
         ),
-        delegate: SliverChildBuilderDelegate(
-          (BuildContext context, int index) {
-            final Drama drama = items[index];
-            return DramaCard(
-              drama: drama,
-              onTap: () => openDramaDetail(context, drama),
-            );
-          },
-          childCount: items.length,
-        ),
+        delegate: SliverChildBuilderDelegate((BuildContext context, int index) {
+          final Drama drama = items[index];
+          return DramaCard(
+            drama: drama,
+            onTap: () => openDramaDetail(context, drama),
+          );
+        }, childCount: items.length),
       ),
     );
   }
@@ -896,7 +902,12 @@ class _ResultSkeleton extends StatelessWidget {
   }
 }
 
-Widget _bone(Color color, {required double width, required double height, double radius = 6}) {
+Widget _bone(
+  Color color, {
+  required double width,
+  required double height,
+  double radius = 6,
+}) {
   return Container(
     width: width,
     height: height,
