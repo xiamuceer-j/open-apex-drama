@@ -28,6 +28,7 @@ import '../services/drama_share.dart';
 import '../providers/data_providers.dart';
 import '../providers/watch_providers.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_theme.dart';
 import '../widgets/danmaku_layer.dart';
 import '../widgets/danmaku_settings.dart';
 import '../widgets/player_actions_sheet.dart';
@@ -590,11 +591,33 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _episodeCount = _activeDrama.episodes;
     try {
       _buildPlayer();
-      _boot();
+      if (_isWindowsPlatform) {
+        unawaited(_bootInitial());
+      } else {
+        _boot();
+      }
     } catch (error) {
       _loading = false;
       _error = '播放器初始化失败';
     }
+  }
+
+  Future<void> _bootInitial() async {
+    Duration resume = Duration.zero;
+    try {
+      final history = await ref.read(historyProvider.future);
+      if (!mounted) return;
+      final record = history
+          .where(
+            (h) =>
+                h.seriesId == _seriesId &&
+                h.lastEpisodeNumber == _episode &&
+                h.isInProgress,
+          )
+          .firstOrNull;
+      if (record != null) resume = Duration(seconds: record.progressSeconds);
+    } catch (_) {}
+    if (mounted) await _boot(resumeFrom: resume);
   }
 
   /// 创建 Player / VideoController 并挂好事件监听。
@@ -963,8 +986,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           break;
         }
       }
-      episode ??= episodes.isNotEmpty ? episodes.first : null;
-      if (episode == null) {
+      episode ??= episodes.where((e) => e.playable).firstOrNull;
+      if (episode == null || !episode.playable) {
         throw StateError('没有可用分集');
       }
       _episode = episode.number;
@@ -1702,7 +1725,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
-      builder: builder,
+      builder: (context) => _isWindowsPlatform
+          ? Theme(
+              data: AppTheme.dark,
+              child: Builder(builder: builder),
+            )
+          : builder(context),
     );
   }
 

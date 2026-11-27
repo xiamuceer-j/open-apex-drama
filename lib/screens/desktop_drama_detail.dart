@@ -40,7 +40,10 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
         : <SeasonInfo>[];
     final history = ref.watch(historyProvider).value ?? <WatchSnapshot>[];
     final ids = {drama.id, ...seasons.map((s) => s.seriesId)};
-    final latest = history.where((h) => ids.contains(h.seriesId)).firstOrNull;
+    final matching = history.where((h) => ids.contains(h.seriesId));
+    final latest =
+        matching.where((h) => h.isInProgress).firstOrNull ??
+        matching.firstOrNull;
     final season =
         seasons
             .where((s) => s.seriesId == (_selectedSeason ?? latest?.seriesId))
@@ -53,16 +56,18 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
     final episodesAsync = ref.watch(episodesProvider(activeDrama.id));
     final episodes = episodesAsync.value ?? <EpisodeInfo>[];
     final total = episodes.length;
-    final resume = (record?.lastEpisodeNumber ?? 1).clamp(
-      1,
-      total > 0 ? total : 1,
-    );
-    final canPlay = episodes.isNotEmpty && episodes[resume - 1].playable;
+    final resumeEpisode =
+        episodes
+            .where((e) => e.number == record?.lastEpisodeNumber)
+            .firstOrNull ??
+        episodes.where((e) => e.playable).firstOrNull ??
+        episodes.firstOrNull;
+    final resume = resumeEpisode?.number ?? 1;
+    final canPlay = resumeEpisode?.playable == true;
     final isFavorite = ref.watch(isFavoriteProvider(drama.id));
     Future<void> play(int number) async {
-      if (number < 1 ||
-          number > episodes.length ||
-          !episodes[number - 1].playable) {
+      if (episodes.where((e) => e.number == number).firstOrNull?.playable !=
+          true) {
         return;
       }
       await openPlayer(

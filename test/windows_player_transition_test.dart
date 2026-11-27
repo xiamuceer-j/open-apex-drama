@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:apexduanju/data/mock_data.dart';
+import 'package:apexduanju/data/local/watch_store.dart';
 import 'package:apexduanju/app_state/playback_prefs.dart';
 import 'package:apexduanju/data/repository/mock_repositories.dart';
 import 'package:apexduanju/player/player_environment.dart';
@@ -599,6 +600,18 @@ void main() {
       find.byKey(const ValueKey('desktop-episode-panel')).hitTestable(),
       findsOneWidget,
     );
+    final episode = find.descendant(
+      of: find.byKey(const ValueKey('desktop-episode-panel')),
+      matching: find.byTooltip('第 1 集'),
+    );
+    final surface = find
+        .descendant(of: episode, matching: find.byType(Material))
+        .first;
+    expect(
+      tester.widget<Material>(surface).color!.computeLuminance(),
+      lessThan(0.15),
+      reason: 'immersive episode panel uses a dark surface',
+    );
     tester.view.physicalSize = const Size(900, 720);
     await tester.pump();
     expect(
@@ -630,5 +643,41 @@ void main() {
     expect(find.textContaining('第3集'), findsWidgets);
     expect(players.last.state.playing, isTrue);
     expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  testWidgets('Windows initial playback resumes matching unfinished history', (
+    tester,
+  ) async {
+    await open(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PlayerScreen)),
+    );
+    await container
+        .read(historyProvider.notifier)
+        .upsertWatchProgress(
+          snapshotFromDrama(
+            mockHero,
+            episodeNumber: 1,
+            progressSeconds: 37,
+            durationSeconds: 120,
+          ),
+        );
+    // Reopen a new route while retaining the store, avoiding disposal progress writes.
+    final result = openPlayer(
+      tester.element(find.byType(PlayerScreen)),
+      mockHero,
+      environment: PlayerEnvironment(
+        platformPlayerFactory: () {
+          final p = FakePlatformPlayer();
+          players.add(p);
+          return p;
+        },
+      ),
+    );
+    await settle(tester);
+    expect(players.last.state.position.inSeconds, 37);
+    expect(players.last.state.playing, isTrue);
+    Navigator.of(tester.element(find.byType(PlayerScreen).last)).pop();
+    await settle(tester);
+    await result;
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 }

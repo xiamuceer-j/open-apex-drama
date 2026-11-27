@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 
 import '../models/playback.dart';
 import '../models/series_detail.dart';
+import '../theme/app_theme.dart';
 import 'episode_button.dart';
 
 /// The media child always occupies the same slot, including full screen and
@@ -30,57 +31,63 @@ class DesktopPlayerFrame extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final showPanel = !immersive && bounds.maxWidth >= 1000 && panelOpen;
-      return MouseRegion(onHover: onHover, child: Row(
-        children: [
-          SizedBox(
-            width: immersive ? 0 : 70,
-            child: Offstage(
-              offstage: immersive,
-              child: ColoredBox(
-                color: const Color(0xFF17191F),
-                child: Column(
-                  children: [
-                    const SizedBox(height: 18),
-                    IconButton(
-                      tooltip: '退出播放',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const Icon(Icons.arrow_back, color: Colors.white70),
-                    ),
-                    if (onNavigate != null) ...[
-                      for (final item in [
-                        (0, '首页', Icons.home_outlined),
-                        (1, '剧库', Icons.grid_view),
-                        (4, '随心看', Icons.play_circle_outline),
-                        (5, '我的片库', Icons.video_library_outlined),
-                      ])
-                        IconButton(
-                          tooltip: item.$2,
-                          onPressed: () => onNavigate!(item.$1),
-                          icon: Icon(item.$3, color: Colors.white70),
+      return MouseRegion(
+        onHover: onHover,
+        child: Row(
+          children: [
+            SizedBox(
+              width: immersive ? 0 : 70,
+              child: Offstage(
+                offstage: immersive,
+                child: ColoredBox(
+                  color: const Color(0xFF17191F),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 18),
+                      IconButton(
+                        tooltip: '退出播放',
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          color: Colors.white70,
                         ),
-                    ],
-                    const Spacer(),
-                    IconButton(
-                      tooltip: panelOpen ? '关闭选集面板' : '展开选集面板',
-                      onPressed: onTogglePanel,
-                      icon: const Icon(
-                        Icons.view_sidebar_outlined,
-                        color: Colors.white70,
                       ),
-                    ),
-                    const SizedBox(height: 18),
-                  ],
+                      if (onNavigate != null) ...[
+                        for (final item in [
+                          (0, '首页', Icons.home_outlined),
+                          (1, '剧库', Icons.grid_view),
+                          (4, '随心看', Icons.play_circle_outline),
+                          (5, '我的片库', Icons.video_library_outlined),
+                        ])
+                          IconButton(
+                            tooltip: item.$2,
+                            onPressed: () => onNavigate!(item.$1),
+                            icon: Icon(item.$3, color: Colors.white70),
+                          ),
+                      ],
+                      const Spacer(),
+                      IconButton(
+                        tooltip: panelOpen ? '关闭选集面板' : '展开选集面板',
+                        onPressed: onTogglePanel,
+                        icon: const Icon(
+                          Icons.view_sidebar_outlined,
+                          color: Colors.white70,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          Expanded(child: media),
-          Offstage(
-            offstage: !showPanel,
-            child: SizedBox(width: 262, child: panel),
-          ),
-        ],
-      ));
+            Expanded(child: media),
+            Offstage(
+              offstage: !showPanel,
+              child: SizedBox(width: 262, child: panel),
+            ),
+          ],
+        ),
+      );
     },
   );
 }
@@ -178,12 +185,7 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
         ? widget.episodes
         : (_alternate ?? <EpisodeInfo>[]);
     return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFF16672),
-          brightness: Brightness.dark,
-        ),
-      ),
+      data: AppTheme.dark,
       child: Material(
         color: const Color(0xFF20232B),
         child: Column(

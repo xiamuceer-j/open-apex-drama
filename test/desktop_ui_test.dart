@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,36 +289,277 @@ void main() {
     variant: windows,
   );
 
-  testWidgets('desktop detail resumes the recorded season and disables unreleased seasons', (tester) async {
-    const second = SeasonInfo(seriesId: 'second-season', title: '第二季', index: 2, episodeCount: 40);
-    const unreleased = SeasonInfo(seriesId: 'unreleased', title: '第三季', index: 3, episodeCount: 0);
-    final seed = snapshotFromDrama(dramaForSeason(mockHero, second), episodeNumber: 12, progressSeconds: 60, durationSeconds: 180);
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(ProviderScope(overrides: [
-      seriesDetailProvider(mockHero.id).overrideWith((ref) async => SeriesDetailData(drama: mockHero, isMultiSeason: true,
-        seasons: [SeasonInfo(seriesId: mockHero.id, title: '第一季', index: 1, episodeCount: 6), second, unreleased])),
-      episodesProvider(second.seriesId).overrideWith((ref) async => List.generate(40, (i) => EpisodeInfo(
-        id: 'second-$i', seriesId: second.seriesId, number: i + 1, title: '', playable: true))),
-      episodesProvider(unreleased.seriesId).overrideWith((ref) async => []),
-      catalogRepositoryProvider.overrideWithValue(MockCatalogRepository()),
-      playbackRepositoryProvider.overrideWithValue(MockPlaybackRepository()),
-    ], child: MaterialApp(home: DesktopDramaDetail(drama: mockHero))));
-    await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(tester.element(find.byType(DesktopDramaDetail)));
-    await container.read(historyProvider.notifier).upsertWatchProgress(seed);
-    await tester.pumpAndSettle();
-    expect(find.text('继续播放 · 第 12 集'), findsOneWidget);
-    expect(find.byTooltip('第 12 集'), findsOneWidget);
-    await tester.ensureVisible(find.text('第 3 季'));
-    await tester.tap(find.text('第 3 季'));
-    await tester.pumpAndSettle();
-    expect(find.text('该季暂未开播'), findsOneWidget);
-    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, '立即播放'));
-    expect(button.onPressed, isNull);
+  testWidgets(
+    'desktop detail resumes the recorded season and disables unreleased seasons',
+    (tester) async {
+      const second = SeasonInfo(
+        seriesId: 'second-season',
+        title: '第二季',
+        index: 2,
+        episodeCount: 40,
+      );
+      const unreleased = SeasonInfo(
+        seriesId: 'unreleased',
+        title: '第三季',
+        index: 3,
+        episodeCount: 0,
+      );
+      final seed = snapshotFromDrama(
+        dramaForSeason(mockHero, second),
+        episodeNumber: 12,
+        progressSeconds: 60,
+        durationSeconds: 180,
+      );
+      tester.view.physicalSize = const Size(600, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            seriesDetailProvider(mockHero.id).overrideWith(
+              (ref) async => SeriesDetailData(
+                drama: mockHero,
+                isMultiSeason: true,
+                seasons: [
+                  SeasonInfo(
+                    seriesId: mockHero.id,
+                    title: '第一季',
+                    index: 1,
+                    episodeCount: 6,
+                  ),
+                  second,
+                  unreleased,
+                ],
+              ),
+            ),
+            episodesProvider(second.seriesId).overrideWith(
+              (ref) async => List.generate(
+                40,
+                (i) => EpisodeInfo(
+                  id: 'second-$i',
+                  seriesId: second.seriesId,
+                  number: i + 1,
+                  title: '',
+                  playable: true,
+                ),
+              ),
+            ),
+            episodesProvider(unreleased.seriesId)
+                .overrideWith((ref) async => []),
+            catalogRepositoryProvider.overrideWithValue(
+              MockCatalogRepository(),
+            ),
+            playbackRepositoryProvider.overrideWithValue(
+              MockPlaybackRepository(),
+            ),
+          ],
+          child: MaterialApp(home: DesktopDramaDetail(drama: mockHero)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DesktopDramaDetail)),
+      );
+      await container.read(historyProvider.notifier).upsertWatchProgress(seed);
+      await container
+          .read(historyProvider.notifier)
+          .upsertWatchProgress(
+            snapshotFromDrama(
+              mockHero,
+              episodeNumber: 6,
+              progressSeconds: 180,
+              durationSeconds: 180,
+              lastWatchAt: seed.lastWatchAt + 1000,
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(find.text('继续播放 · 第 12 集'), findsOneWidget);
+      expect(find.byTooltip('第 12 集'), findsOneWidget);
+      await tester.ensureVisible(find.text('第 3 季'));
+      await tester.tap(find.text('第 3 季'));
+      await tester.pumpAndSettle();
+      expect(find.text('该季暂未开播'), findsOneWidget);
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '立即播放'),
+      );
+      expect(button.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    },
+    variant: windows,
+  );
+
+  testWidgets(
+    'desktop detail uses episode numbers for sparse unordered lists',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            seriesDetailProvider(mockHero.id)
+                .overrideWith((ref) async => SeriesDetailData(drama: mockHero)),
+            episodesProvider(mockHero.id).overrideWith(
+              (ref) async => [
+                EpisodeInfo(
+                  id: 'nine',
+                  seriesId: mockHero.id,
+                  number: 9,
+                  title: '',
+                  playable: false,
+                ),
+                EpisodeInfo(
+                  id: 'three',
+                  seriesId: mockHero.id,
+                  number: 3,
+                  title: '',
+                  playable: true,
+                ),
+              ],
+            ),
+          ],
+          child: MaterialApp(home: DesktopDramaDetail(drama: mockHero)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DesktopDramaDetail)),
+      );
+      await container
+          .read(historyProvider.notifier)
+          .upsertWatchProgress(
+            snapshotFromDrama(
+              mockHero,
+              episodeNumber: 3,
+              progressSeconds: 72,
+              durationSeconds: 180,
+            ),
+          );
+      await tester.pumpAndSettle();
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '继续播放 · 第 3 集'),
+      );
+      expect(button.onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+    variant: windows,
+  );
+
+  testWidgets('feed delayed open cannot play after deactivation', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final players = <FakePlatformPlayer>[];
+    final active = ValueNotifier<bool>(true);
+    final environment = PlayerEnvironment(
+      platformPlayerFactory: () {
+        final p = FakePlatformPlayer()..openGate = gate.future;
+        players.add(p);
+        return p;
+      },
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          catalogRepositoryProvider.overrideWithValue(MockCatalogRepository()),
+          playbackRepositoryProvider.overrideWithValue(
+            MockPlaybackRepository(),
+          ),
+        ],
+        child: MaterialApp(
+          home: ValueListenableBuilder<bool>(
+            valueListenable: active,
+            builder: (_, value, _) =>
+                WatchFeedScreen(active: value, environment: environment),
+          ),
+        ),
+      ),
+    );
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(players, isNotEmpty);
+    expect(players.first.calls.any((c) => c.startsWith('open:')), isTrue);
+    active.value = false;
+    await tester.pump();
+    gate.complete();
+    for (int i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(players.first.calls, isNot(contains('play')));
+    expect(players.first.state.playing, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    active.dispose();
     expect(tester.takeException(), isNull);
   }, variant: windows);
+
+  testWidgets(
+    'feed with no playable episodes never resolves or enters full playback',
+    (tester) async {
+      for (final empty in [true, false]) {
+        final repo = _UnavailablePlaybackRepository(empty: empty);
+        final players = <FakePlatformPlayer>[];
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey(empty),
+            overrides: [
+              catalogRepositoryProvider.overrideWithValue(
+                MockCatalogRepository(),
+              ),
+              playbackRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: WatchFeedScreen(
+                  environment: PlayerEnvironment(
+                    platformPlayerFactory: () {
+                      final p = FakePlatformPlayer();
+                      players.add(p);
+                      return p;
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (int i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        await tester.tap(find.text('看全集').first);
+        for (int i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+        expect(find.byType(PlayerScreen), findsNothing);
+        expect(repo.resolved, isEmpty);
+        expect(players, isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+      }
+    },
+    variant: windows,
+  );
+}
+
+class _UnavailablePlaybackRepository extends MockPlaybackRepository {
+  _UnavailablePlaybackRepository({required this.empty});
+  final bool empty;
+  final resolved = <String>[];
+  @override
+  Future<List<EpisodeInfo>> episodes(String seriesId) async => empty
+      ? []
+      : [
+          EpisodeInfo(
+            id: 'locked',
+            seriesId: seriesId,
+            number: 1,
+            title: '',
+            playable: false,
+          ),
+        ];
+  @override
+  Future<PlaybackBundle> resolve(String episodeId) {
+    resolved.add(episodeId);
+    return super.resolve(episodeId);
+  }
 }

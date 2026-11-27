@@ -46,6 +46,7 @@ class _FeedMedia {
     required this.bundle,
     required this.stream,
     required this.episodeCount,
+    required this.episodeNumber,
   });
 
   final String dramaId;
@@ -56,6 +57,7 @@ class _FeedMedia {
   final PlaybackBundle bundle;
   final StreamInfo stream;
   final int episodeCount;
+  final int episodeNumber;
 
   /// 首帧渲染完成前，页面继续盖封面，避免黑屏。
   bool ready = false;
@@ -110,6 +112,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         unawaited(_ensureCurrent(drama));
       }
     } else if (!widget.active && oldWidget.active) {
+      _loadToken++;
+      _loading = false;
       _current?.player.pause();
       final _FeedMedia? preload = _next;
       _next = null;
@@ -193,9 +197,9 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
-    final bool ok = await _openMedia(media, autoplay: true);
+    final bool ok = await _openMedia(media, autoplay: true, token: token);
     if (!mounted || token != _loadToken || !widget.active) {
-      _current = null;
+      if (identical(_current, media)) _current = null;
       await media.dispose();
       return;
     }
@@ -248,9 +252,9 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
-    final bool ok = await _openMedia(media, autoplay: false);
+    final bool ok = await _openMedia(media, autoplay: false, token: token);
     if (!mounted || token != _loadToken || !widget.active) {
-      _next = null;
+      if (identical(_next, media)) _next = null;
       await media.dispose();
       return;
     }
@@ -311,10 +315,10 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       if (episodes.isEmpty) {
         return null;
       }
-      final EpisodeInfo first = episodes.firstWhere(
-        (EpisodeInfo item) => item.playable,
-        orElse: () => episodes.first,
-      );
+      final EpisodeInfo? first = episodes
+          .where((item) => item.playable)
+          .firstOrNull;
+      if (first == null) return null;
       final PlaybackBundle bundle = await repo.resolve(first.id);
       final StreamInfo? stream =
           bundle.preferred ??
@@ -333,6 +337,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         bundle: bundle,
         stream: stream,
         episodeCount: episodes.length,
+        episodeNumber: first.number,
       );
     } catch (_) {
       try {
@@ -342,11 +347,21 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
   }
 
-  Future<bool> _openMedia(_FeedMedia media, {required bool autoplay}) async {
+  Future<bool> _openMedia(
+    _FeedMedia media, {
+    required bool autoplay,
+    required int token,
+  }) async {
+    bool current() =>
+        mounted &&
+        widget.active &&
+        token == _loadToken &&
+        identical(autoplay ? _current : _next, media);
     try {
       // 页面已先挂上 Video/Surface，再 open。
       await WidgetsBinding.instance.endOfFrame;
       await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!current()) return false;
       if (media.bundle.hasKey) {
         await (media.player.platform as dynamic).setProperty(
           'demuxer-lavf-o',
@@ -359,6 +374,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       );
       await media.player.setVolume(0);
       await media.player.open(Media(media.stream.url), play: false);
+      if (!current()) return false;
       bool rendered = true;
       await media.controller?.waitUntilFirstFrameRendered.timeout(
         const Duration(seconds: 6),
@@ -366,11 +382,12 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
           rendered = false;
         },
       );
-      if (!rendered) {
+      if (!rendered || !current()) {
         return false;
       }
       if (autoplay) {
         await media.player.setVolume(_muted ? 0 : 100);
+        if (!current()) return false;
         await media.player.play();
       } else {
         await media.player.pause();
@@ -436,7 +453,33 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   Future<void> _openFull(Drama drama) async {
     // 真实 feed 的 Drama.episodes 常为 0；用已解析到的分集数补齐，
     // 否则 openPlayer 会把它当成未开播直接拦截。
-    final int count = _current?.episodeCount ?? drama.episodes;
+    int count = _current?.episodeCount ?? 0;
+    int number = _current?.episodeNumber ?? 1;
+    if (_current?.ready != true || _current?.dramaId != drama.id) {
+      try {
+        final episodes = await ref
+            .read(playbackRepositoryProvider)
+            .episodes(drama.id);
+        if (!mounted || !widget.active) return;
+        final first = episodes.where((e) => e.playable).firstOrNull;
+        if (first == null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('暂无可播放分集')));
+          return;
+        }
+        count = episodes.length;
+        number = first.number;
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('分集加载失败，请重试')));
+        }
+        return;
+      }
+    }
+    // Cancel any pending feed start before handing playback to the full route.
+    _loadToken++;
+    _loading = false;
     final Drama target = count > 0 && count != drama.episodes
         ? _withEpisodeCount(drama, count)
         : drama;
@@ -445,11 +488,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     final bool closedBySleepTimer = await openPlayer(
       context,
       target,
+      episodeNumber: number,
       assumePlayable: true,
       environment: widget.environment,
     );
     // 定时关闭退出的不恢复信息流：否则「已停止播放」的提示下面还在出声。
-    if (!closedBySleepTimer && mounted && widget.active) {
+    if (!closedBySleepTimer &&
+        mounted &&
+        widget.active &&
+        _current?.ready == true) {
       unawaited(_current?.player.play());
     }
   }
