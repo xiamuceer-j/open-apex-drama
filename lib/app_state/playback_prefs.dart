@@ -11,6 +11,18 @@ final ValueNotifier<bool> windowsAutoPlayNotifier = ValueNotifier<bool>(true);
 const String _kAutoPlayKey = 'playback.windowsAutoPlay.v1';
 
 const String _kRateKey = 'playback.rate.v1';
+const String _windowsPreloadKey = 'playback.windowsPreload.v1';
+bool windowsPreloadEnabled = true;
+
+Future<void> saveWindowsPreload(bool enabled) async {
+  windowsPreloadEnabled = enabled;
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_windowsPreloadKey, enabled);
+  } catch (_) {
+    // 落盘失败时仍沿用本次选择。
+  }
+}
 
 /// 本地默认倍速；1.0 表示原速。
 const double kDefaultPlaybackRate = 1.0;
@@ -24,6 +36,7 @@ Future<void> loadPlaybackPrefs() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     windowsAutoPlayNotifier.value = prefs.getBool(_kAutoPlayKey) ?? true;
     final double? rate = prefs.getDouble(_kRateKey);
+    windowsPreloadEnabled = prefs.getBool(_windowsPreloadKey) ?? true;
     if (rate != null && rate > 0) {
       playbackRateNotifier.value = rate;
     }

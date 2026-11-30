@@ -33,6 +33,11 @@ class FakePlatformPlayer extends PlatformPlayer {
 
   void emitError(String message) => errorController.add(message);
 
+  void emitVideoParams(VideoParams params) {
+    state = state.copyWith(videoParams: params);
+    videoParamsController.add(params);
+  }
+
   /// 推进播放位置（position 流）。
   void tickPosition(Duration position) {
     state = state.copyWith(position: position);
@@ -71,6 +76,7 @@ class FakePlatformPlayer extends PlatformPlayer {
       position: Duration.zero,
       duration: episodeDuration,
     );
+    completedController.add(false);
     _emitPlaying(play);
   }
 

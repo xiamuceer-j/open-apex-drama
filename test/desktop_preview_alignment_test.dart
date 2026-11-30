@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,7 @@ import 'package:apexduanju/screens/watch_feed_screen.dart';
 import 'package:apexduanju/player/player_environment.dart';
 import 'package:apexduanju/widgets/drama_card.dart';
 import 'package:apexduanju/widgets/page_header.dart';
+import 'package:apexduanju/widgets/soft_chip.dart';
 
 import 'support/fake_platform_player.dart';
 
@@ -28,7 +30,10 @@ void main() {
     appearanceMode.value = ThemeMode.light;
     windowsAutoPlayNotifier.value = true;
   });
-  Future<void> pumpApp(WidgetTester tester) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    List<FilterGroupData>? filterGroups,
+  }) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -41,18 +46,20 @@ void main() {
           ),
           rankRepositoryProvider.overrideWithValue(MockRankRepository()),
           filterPanelProvider.overrideWith(
-            (ref) async => [
-              FilterGroupData(
-                key: 'genre',
-                name: '题材',
-                options: [('全部', ''), ('古装', '古装')],
-              ),
-              FilterGroupData(
-                key: 'status',
-                name: '状态',
-                options: [('全部', ''), ('连载中', 'ongoing')],
-              ),
-            ],
+            (ref) async =>
+                filterGroups ??
+                [
+                  FilterGroupData(
+                    key: 'genre',
+                    name: '题材',
+                    options: [('全部', ''), ('古装', '古装')],
+                  ),
+                  FilterGroupData(
+                    key: 'status',
+                    name: '状态',
+                    options: [('全部', ''), ('连载中', 'ongoing')],
+                  ),
+                ],
           ),
         ],
         child: const ApexApp(),
@@ -98,6 +105,78 @@ void main() {
         find.byKey(const ValueKey('desktop-filter-panel')),
         findsOneWidget,
       );
+    },
+    variant: windows,
+  );
+
+  testWidgets(
+    'desktop library pins filter labels and reset chips while options scroll',
+    (tester) async {
+      await pumpApp(
+        tester,
+        filterGroups: [
+          FilterGroupData(
+            key: 'category_dim_theme',
+            name: '全部主题',
+            options: [
+              ('全部', ''),
+              for (var number = 1; number <= 22; number++)
+                ('题材选项$number', 'theme_$number'),
+            ],
+          ),
+          const FilterGroupData(
+            key: 'category_dim_role',
+            name: '全部角色',
+            options: [('全部', ''), ('群像', 'ensemble')],
+          ),
+        ],
+      );
+      await tester.tap(find.byTooltip('剧库'));
+      await tester.pumpAndSettle();
+
+      final firstOption = find.text('题材选项1');
+      final lastOption = find.text('题材选项22');
+      final themeLabel = find.text('题材');
+      final reset = find.descendant(
+        of: find.byKey(const ValueKey('category_dim_theme')),
+        matching: find.widgetWithText(SoftChip, '全部'),
+      );
+      expect(themeLabel.hitTestable(), findsOneWidget);
+      expect(find.text('标签').hitTestable(), findsOneWidget);
+      expect(find.text('全部主题'), findsNothing);
+      expect(tester.getCenter(firstOption).dy, tester.getCenter(lastOption).dy);
+      expect(lastOption.hitTestable(), findsNothing);
+
+      final labelPosition = tester.getCenter(themeLabel);
+      final resetPosition = tester.getCenter(reset);
+      final scrollView = find.ancestor(
+        of: lastOption,
+        matching: find.byType(SingleChildScrollView),
+      );
+      await tester.drag(
+        scrollView,
+        const Offset(-750, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(
+        scrollView,
+        const Offset(-750, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(lastOption.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(themeLabel), labelPosition);
+      expect(reset.hitTestable(), findsOneWidget);
+      expect(tester.getCenter(reset), resetPosition);
+      await tester.tap(lastOption);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SoftChip>(reset).selected, isFalse);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SoftChip>(reset).selected, isTrue);
+      expect(find.text('群像').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
     variant: windows,
   );

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 
@@ -17,6 +19,8 @@ class DesktopPlayerFrame extends StatelessWidget {
     required this.immersive,
     required this.panelOpen,
     required this.onTogglePanel,
+    this.panelWidth = defaultPanelWidth,
+    this.onPanelResize,
     this.onNavigate,
     this.onHover,
     this.header,
@@ -26,20 +30,42 @@ class DesktopPlayerFrame extends StatelessWidget {
   final bool immersive;
   final bool panelOpen;
   final VoidCallback onTogglePanel;
+  final double panelWidth;
+  final ValueChanged<double>? onPanelResize;
   final ValueChanged<int>? onNavigate;
   final ValueChanged<PointerHoverEvent>? onHover;
   final Widget? header;
 
+  static const double panelBreakpoint = 1000;
+  static const double defaultPanelWidth = 340;
+  static const double _minPanelWidth = 280;
+  static const double _maxPanelWidth = 520;
+  static const double _resizeHandleWidth = 8;
+  static const double navigationWidth = 70;
+
+  static double clampPanelWidth(double width, double windowWidth) {
+    final double available =
+        windowWidth - navigationWidth - _resizeHandleWidth - 500;
+    return width
+        .clamp(_minPanelWidth, available.clamp(_minPanelWidth, _maxPanelWidth))
+        .toDouble();
+  }
+
+  static double sidebarWidth(double width, double windowWidth) =>
+      clampPanelWidth(width, windowWidth) + _resizeHandleWidth;
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final showPanel = !immersive && bounds.maxWidth >= 1000 && panelOpen;
+      final showPanel =
+          !immersive && bounds.maxWidth >= panelBreakpoint && panelOpen;
+      final width = clampPanelWidth(panelWidth, bounds.maxWidth);
       return MouseRegion(
         onHover: onHover,
         child: Row(
           children: [
             SizedBox(
-              width: immersive ? 0 : 70,
+              width: immersive ? 0 : navigationWidth,
               child: Offstage(
                 offstage: immersive,
                 child: ColoredBox(
@@ -98,9 +124,47 @@ class DesktopPlayerFrame extends StatelessWidget {
                     child: Row(
                       children: [
                         Expanded(child: media),
+                        if (showPanel && onPanelResize != null)
+                          Tooltip(
+                            message: '拖动调整选集栏宽度',
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.resizeLeftRight,
+                              child: GestureDetector(
+                                key: const ValueKey('desktop-panel-resize'),
+                                behavior: HitTestBehavior.opaque,
+                                dragStartBehavior: DragStartBehavior.down,
+                                onHorizontalDragUpdate: (details) {
+                                  final frame =
+                                      context.findRenderObject()! as RenderBox;
+                                  final pointer = frame.globalToLocal(
+                                    details.globalPosition,
+                                  );
+                                  onPanelResize!(
+                                    clampPanelWidth(
+                                      bounds.maxWidth -
+                                          pointer.dx -
+                                          _resizeHandleWidth / 2,
+                                      bounds.maxWidth,
+                                    ),
+                                  );
+                                },
+                                child: SizedBox(
+                                  width: _resizeHandleWidth,
+                                  height: double.infinity,
+                                  child: Center(
+                                    child: Container(
+                                      width: 2,
+                                      height: 48,
+                                      color: Colors.white24,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         Offstage(
                           offstage: !showPanel,
-                          child: SizedBox(width: 262, child: panel),
+                          child: SizedBox(width: width, child: panel),
                         ),
                       ],
                     ),
@@ -144,9 +208,13 @@ class DesktopEpisodePanel extends StatefulWidget {
 }
 
 class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
+  static const int _rangeSize = 50;
   List<SeasonInfo> _seasons = [];
   SeasonInfo? _selected;
   List<EpisodeInfo>? _alternate;
+  int? _episodeRange;
+  final _activeRangeKey = GlobalKey();
+  (String, int)? _lastVisibleRange;
   bool _loading = false;
   bool _failed = false;
   int _token = 0;
@@ -164,6 +232,11 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
   @override
   void didUpdateWidget(covariant DesktopEpisodePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.seriesId != widget.seriesId ||
+        (oldWidget.current != widget.current &&
+            (_selected == null || _selected!.seriesId == widget.seriesId))) {
+      _episodeRange = null;
+    }
     if (oldWidget.seriesId != widget.seriesId) {
       _token++;
       _selected = null;
@@ -177,6 +250,7 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
     final token = ++_token;
     setState(() {
       _selected = season;
+      _episodeRange = null;
       _alternate = null;
       _loading = season.seriesId != widget.seriesId;
       _failed = false;
@@ -202,77 +276,133 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
 
   @override
   Widget build(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
     final sameSeason =
         _selected == null || _selected!.seriesId == widget.seriesId;
     final episodes = sameSeason
         ? widget.episodes
         : (_alternate ?? <EpisodeInfo>[]);
+    final ordered = [...episodes]
+      ..sort((left, right) => left.number.compareTo(right.number));
+    final ranges = <int, List<EpisodeInfo>>{};
+    for (final episode in ordered) {
+      (ranges[_rangeFor(episode.number)] ??= []).add(episode);
+    }
+    final preferredRange =
+        _episodeRange ?? (sameSeason ? _rangeFor(widget.current) : null);
+    final range = ranges.containsKey(preferredRange)
+        ? preferredRange!
+        : ranges.isEmpty
+        ? 0
+        : ranges.keys.first;
+    final visibleEpisodes = ranges[range] ?? const <EpisodeInfo>[];
+    final rangeIdentity = ranges.isEmpty
+        ? null
+        : (_selected?.seriesId ?? widget.seriesId, range);
+    if (_lastVisibleRange != rangeIdentity) {
+      _lastVisibleRange = rangeIdentity;
+      // Follow resumed playback/range changes without overriding manual scrolling.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _lastVisibleRange != rangeIdentity) return;
+        final rangeContext = _activeRangeKey.currentContext;
+        if (rangeContext != null) {
+          Scrollable.ensureVisible(rangeContext, alignment: .5);
+        }
+      });
+    }
     return Theme(
       data: AppTheme.dark,
       child: Material(
         color: const Color(0xFF15171C),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 15, 6, 4),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '剧集',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+        child: LayoutBuilder(
+          builder: (context, bounds) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 15, 6, 4),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '剧集',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: '收起选集',
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close, size: 19),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                children: [
-                  Text(
-                    widget.title,
-                    style: const TextStyle(fontSize: 12, color: Colors.white60),
-                  ),
-                  const SizedBox(height: 12),
-                  if (_seasons.length > 1)
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final season in _seasons)
-                          ChoiceChip(
-                            label: Text('第 ${season.index} 季'),
-                            selected:
-                                season.seriesId ==
-                                (_selected?.seriesId ?? widget.seriesId),
-                            onSelected: (_) => _select(season),
-                          ),
-                      ],
+                    IconButton(
+                      tooltip: '收起选集',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close, size: 19),
                     ),
-                  const SizedBox(height: 14),
-                  if (episodes.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Row(
-                        children: [
-                          Text(
-                            '${episodes.first.number}–${episodes.last.number} 集',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.white60,
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.white60,
+                        ),
+                      ),
+                      if (_seasons.length > 1) ...[
+                        const SizedBox(height: 10),
+                        const Text(
+                          '选季',
+                          style: TextStyle(fontSize: 12, color: Colors.white60),
+                        ),
+                        const SizedBox(height: 4),
+                        SizedBox(
+                          height: math.min(
+                            120,
+                            bounds.maxHeight * .22 / math.max(1, textScale),
+                          ),
+                          child: SingleChildScrollView(
+                            key: const ValueKey('desktop-season-list'),
+                            primary: false,
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                for (final season in _seasons)
+                                  ChoiceChip(
+                                    label: Text('第 ${season.index} 季'),
+                                    selected:
+                                        season.seriesId ==
+                                        (_selected?.seriesId ??
+                                            widget.seriesId),
+                                    onSelected:
+                                        (_loading && _selected == season)
+                                        ? null
+                                        : (_) => _select(season),
+                                  ),
+                              ],
                             ),
                           ),
-                          const Spacer(),
-                          if (sameSeason)
+                        ),
+                        const Divider(height: 16),
+                      ] else
+                        const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              '选集',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ),
+                          if (sameSeason && episodes.isNotEmpty)
                             Text(
                               '正在看 ${widget.current}',
                               style: const TextStyle(
@@ -282,72 +412,131 @@ class _DesktopEpisodePanelState extends State<DesktopEpisodePanel> {
                             ),
                         ],
                       ),
-                    ),
-                  if (_loading)
-                    const LinearProgressIndicator()
-                  else if (_failed)
-                    TextButton(
-                      onPressed: () => _select(_selected!),
-                      child: const Text('加载失败，重试'),
-                    )
-                  else if (episodes.isEmpty)
-                    const Text('暂无可播放分集', style: TextStyle(fontSize: 12))
-                  else
-                    LayoutBuilder(
-                      builder: (context, bounds) {
-                        final columns =
-                            MediaQuery.textScalerOf(context).scale(14) > 20
-                            ? 3
-                            : 5;
-                        final width =
-                            (bounds.maxWidth - (columns - 1) * 8) / columns;
-                        return Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final e in episodes)
-                              EpisodeButton(
-                                number: e.number,
-                                selected:
-                                    sameSeason && e.number == widget.current,
-                                enabled: e.playable,
-                                width: width,
-                                onPressed: () => widget.onPick(
-                                  sameSeason ? null : _selected,
-                                  e.number,
+                      SizedBox(
+                        height: 80,
+                        child: SingleChildScrollView(
+                          key: const ValueKey('desktop-episode-ranges'),
+                          primary: false,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final index in ranges.keys)
+                                ChoiceChip(
+                                  key: index == range ? _activeRangeKey : null,
+                                  showCheckmark: false,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(
+                                    '${index * _rangeSize + 1}–${math.min((index + 1) * _rangeSize, ordered.last.number)}',
+                                  ),
+                                  selected: index == range,
+                                  onSelected: (_) =>
+                                      setState(() => _episodeRange = index),
                                 ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: _loading
+                            ? const Align(
+                                alignment: Alignment.topCenter,
+                                child: LinearProgressIndicator(),
+                              )
+                            : _failed
+                            ? Align(
+                                alignment: Alignment.topLeft,
+                                child: TextButton(
+                                  onPressed: () => _select(_selected!),
+                                  child: const Text('加载失败，重试'),
+                                ),
+                              )
+                            : visibleEpisodes.isEmpty
+                            ? const Align(
+                                alignment: Alignment.topLeft,
+                                child: Text(
+                                  '暂无可播放分集',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              )
+                            : LayoutBuilder(
+                                builder: (context, gridBounds) {
+                                  final minCell =
+                                      MediaQuery.textScalerOf(context)
+                                              .scale(14) >
+                                          20
+                                      ? 62.0
+                                      : 36.0;
+                                  final columns =
+                                      ((gridBounds.maxWidth + 8) /
+                                              (minCell + 8))
+                                          .floor()
+                                          .clamp(1, 10);
+                                  return GridView.builder(
+                                    key: ValueKey((
+                                      _selected?.seriesId ?? widget.seriesId,
+                                      range,
+                                    )),
+                                    primary: false,
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: columns,
+                                          mainAxisExtent: 40,
+                                          crossAxisSpacing: 8,
+                                          mainAxisSpacing: 8,
+                                        ),
+                                    itemCount: visibleEpisodes.length,
+                                    itemBuilder: (context, index) {
+                                      final episode = visibleEpisodes[index];
+                                      return EpisodeButton(
+                                        number: episode.number,
+                                        selected:
+                                            sameSeason &&
+                                            episode.number == widget.current,
+                                        enabled: episode.playable,
+                                        onPressed: () => widget.onPick(
+                                          sameSeason ? null : _selected,
+                                          episode.number,
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
                               ),
-                          ],
-                        );
-                      },
-                    ),
-                  const SizedBox(height: 18),
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      '自动播放下一集',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                    value: widget.autoPlay,
-                    onChanged: (_) => widget.onToggleAutoPlay(),
+                      ),
+                      const Divider(height: 1),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          '自动播放下一集',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        value: widget.autoPlay,
+                        onChanged: (_) => widget.onToggleAutoPlay(),
+                      ),
+                      if (bounds.maxHeight >= 510 * math.max(1, textScale))
+                        const Text(
+                          '空格：播放 / 暂停\n← →：快退 / 快进\nPageUp / PageDown：切换剧集',
+                          style: TextStyle(
+                            fontSize: 10,
+                            height: 1.9,
+                            color: Colors.white60,
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '空格：播放 / 暂停\n← →：快退 / 快进\nPageUp / PageDown：切换剧集',
-                    style: TextStyle(
-                      fontSize: 10,
-                      height: 1.9,
-                      color: Colors.white60,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+
+  static int _rangeFor(int episode) => math.max(0, (episode - 1) ~/ _rangeSize);
 }

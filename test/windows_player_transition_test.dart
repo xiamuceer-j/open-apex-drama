@@ -14,6 +14,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fake_platform_player.dart';
@@ -501,6 +502,60 @@ void main() {
     expect(players.last.state.rate, 2);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+  testWidgets('Windows lock keeps keyboard focus on the unlock button', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('锁定控制层'));
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.byTooltip('解除锁定').hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(controlsVisible(tester), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Windows mini player releases standby until the window returns', (
+    tester,
+  ) async {
+    const channel = MethodChannel('apexduanju/mini_player');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await open(tester);
+    final active = players.first;
+    active.emitVideoParams(const VideoParams(dw: 720, dh: 1280));
+    active.tickPosition(const Duration(seconds: 101));
+    await settle(tester);
+    expect(players, hasLength(2));
+    final standby = players.last;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('打开小窗'));
+    await settle(tester);
+    expect(calls, ['enter']);
+    expect(standby.disposed, isTrue);
+    active.tickPosition(const Duration(seconds: 102));
+    await settle(tester);
+    expect(players, hasLength(2));
+
+    await tester.tap(find.byTooltip('返回播放窗口'));
+    await settle(tester);
+    expect(calls, ['enter', 'exit']);
+    active.tickPosition(const Duration(seconds: 103));
+    await settle(tester);
+    expect(players, hasLength(3));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Windows disabling autoplay cancels standby and stops at EOF', (
     tester,
   ) async {
@@ -660,6 +715,25 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
+  testWidgets('Windows mouse wheel over video does not change episodes', (
+    tester,
+  ) async {
+    await open(tester);
+    final active = players.first;
+    active.tickPosition(const Duration(seconds: 37));
+    await tester.pump();
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(420, 350),
+        scrollDelta: Offset(0, 180),
+      ),
+    );
+    await settle(tester);
+    expect(players, [active]);
+    expect(active.state.position.inSeconds, 37);
+    expect(find.textContaining('第1集'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Windows episode panel selection and resizing keep the session', (
     tester,
   ) async {
@@ -683,6 +757,28 @@ void main() {
       lessThan(0.15),
       reason: 'immersive episode panel uses a dark surface',
     );
+    final panel = find.byKey(const ValueKey('desktop-episode-panel'));
+    final divider = find.byKey(const ValueKey('desktop-panel-resize'));
+    expect(tester.getSize(panel).width, 340);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(divider));
+    await mouse.down(tester.getCenter(divider));
+    await mouse.moveBy(const Offset(-800, 0));
+    await mouse.up();
+    await tester.pump();
+    expect(tester.getSize(panel).width, 520);
+    tester.view.physicalSize = const Size(1000, 720);
+    await tester.pump();
+    expect(tester.getSize(panel).width, lessThan(520));
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pump();
+    expect(tester.getSize(panel).width, 520);
+    await mouse.moveTo(tester.getCenter(divider));
+    await mouse.down(tester.getCenter(divider));
+    await mouse.moveBy(const Offset(700, 0));
+    await mouse.up();
+    await tester.pump();
+    expect(tester.getSize(panel).width, 280);
     tester.view.physicalSize = const Size(900, 720);
     await tester.pump();
     expect(
@@ -694,8 +790,6 @@ void main() {
     expect(players, hasLength(1));
     expect(active.state.position.inSeconds, 37);
     expect(active.state.playing, isTrue);
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: const Offset(600, 350));
     await mouse.moveTo(const Offset(610, 350));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭选集面板'));

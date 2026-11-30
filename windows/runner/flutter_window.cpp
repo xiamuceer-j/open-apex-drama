@@ -3,10 +3,12 @@
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <optional>
 
+#include "caption_pin.h"
 #include "flutter/generated_plugin_registrant.h"
 
 // Host the existing Flutter view in a second HWND. Windows retains both the
@@ -54,6 +56,26 @@ class MiniPlayerWindow : public Win32Window {
  protected:
   LRESULT MessageHandler(HWND hwnd, UINT message, WPARAM wparam,
                          LPARAM lparam) noexcept override {
+    // The mini window has no native caption, and its center/bottom is often
+    // covered by playback controls. Keep a native drag strip on top so the
+    // window can still be moved while paused or when controls stay visible.
+    if (message == WM_NCHITTEST) {
+      LRESULT hit = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      if (hit == HTCLIENT) {
+        POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+        RECT client{};
+        if (ScreenToClient(hwnd, &pt) && GetClientRect(hwnd, &client)) {
+          const UINT dpi = FlutterDesktopGetDpiForHWND(hwnd);
+          const LONG strip = MulDiv(24, dpi, 96);
+          const LONG buttons = MulDiv(52, dpi, 96);
+          if (pt.y >= 0 && pt.y < strip && pt.x >= 0 &&
+              pt.x < client.right - buttons) {
+            return HTCAPTION;
+          }
+        }
+      }
+      return hit;
+    }
     if (message == WM_CLOSE) {
       PostMessage(main_window_.GetHandle(), WM_CLOSE, wparam, lparam);
       return 0;
@@ -172,6 +194,7 @@ bool FlutterWindow::OnCreate() {
     }
   });
   if (!SetChildContent(flutter_controller_->view()->GetNativeWindow())) return false;
+  caption_pin_ = CreateCaptionPin(GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -186,6 +209,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  caption_pin_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -209,10 +233,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_THEMECHANGED:
+    case WM_SETTINGCHANGE:
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+      if (caption_pin_) InvalidateRect(caption_pin_, nullptr, FALSE);
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
   }
 
-  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  const LRESULT result = Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  if (message == WM_WINDOWPOSCHANGED && caption_pin_) {
+    UpdateCaptionPin(caption_pin_);
+  }
+  return result;
 }

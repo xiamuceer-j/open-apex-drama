@@ -442,6 +442,22 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     );
   }
 
+  String _filterGroupLabel(FilterGroupData group) {
+    final String name = group.name.trim();
+    if (name.isNotEmpty && !name.startsWith('全部')) return name;
+    return switch (group.key) {
+      'genre' => '类型',
+      'category_dim_theme' => '题材',
+      'category_dim_role' => '标签',
+      'category_dim_epoch' => '背景',
+      'sort' => '排序',
+      'gender' => '频道',
+      'online_time' => '上新时间',
+      'creation_status' => '状态',
+      _ => name.length > 2 ? name.substring(2).trim() : '分类',
+    };
+  }
+
   /// 筛选面板：每组一行（组名 + 该组选项横滑 SoftChip），三态齐全。
   Widget _buildPanel(
     BuildContext context,
@@ -470,24 +486,17 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
           children: <Widget>[
             for (final FilterGroupData group in visible)
               Builder(
+                key: ValueKey(group.key),
                 builder: (BuildContext context) {
                   final List<(String, String)> options = _optionsFor(group);
-                  final chips = [
-                    for (int i = 0; i < options.length; i++)
-                      SoftChip(
-                        label: options[i].$1,
-                        selected: _isSelected(group, options, i),
-                        onTap: () => _toggle(group, options, i),
-                      ),
-                  ];
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 9),
                     child: Row(
                       children: <Widget>[
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 44),
+                        SizedBox(
+                          width: MediaQuery.textScalerOf(context).scale(12) * 4,
                           child: Text(
-                            group.name,
+                            _filterGroupLabel(group),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -499,34 +508,36 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                           ),
                         ),
                         const SizedBox(width: 8),
+                        SoftChip(
+                          label: options.first.$1,
+                          selected: _isSelected(group, options, 0),
+                          onTap: () => _toggle(group, options, 0),
+                        ),
+                        const SizedBox(width: 8),
                         Expanded(
-                          child: isWindowsDesktop
-                              ? Wrap(spacing: 8, runSpacing: 8, children: chips)
-                              : SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    children: <Widget>[
-                                      for (int i = 0; i < options.length; i++)
-                                        Padding(
-                                          padding: EdgeInsets.only(
-                                            right: i == options.length - 1
-                                                ? 0
-                                                : 8,
-                                          ),
-                                          child: SoftChip(
-                                            label: options[i].$1,
-                                            selected: _isSelected(
-                                              group,
-                                              options,
-                                              i,
-                                            ),
-                                            onTap: () =>
-                                                _toggle(group, options, i),
-                                          ),
-                                        ),
-                                    ],
+                          child: SingleChildScrollView(
+                            key: PageStorageKey('library-filter-${group.key}'),
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              spacing: 8,
+                              children: <Widget>[
+                                for (
+                                  int index = 1;
+                                  index < options.length;
+                                  index++
+                                )
+                                  SoftChip(
+                                    label: options[index].$1,
+                                    selected: _isSelected(
+                                      group,
+                                      options,
+                                      index,
+                                    ),
+                                    onTap: () => _toggle(group, options, index),
                                   ),
-                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),

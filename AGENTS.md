@@ -52,6 +52,23 @@ buildNumber = major*100 + minor*10 + patch      # 1.1.2 -> 112
 发版前必须在 `updates.json` 补上该版本条目，否则自动发版会直接失败
 （脚本检查到缺条目就 `sys.exit`）。
 
+**贡献者致谢（必须）**：`notes` 里每个功能块，把贡献者 @ 在**该功能标题行的末尾**，
+紧跟功能名，而不是另起一句「感谢……」：
+
+```markdown
+## 本次更新
+
+**封面加载更快了** @ELDment
+
+- 看过的封面会存在手机或电脑里，一周内再打开直接本地读取，不用重新下载
+```
+
+只 @ 本版本在这个功能上真正有代码合入的外部贡献者（GitHub 用户名）；维护者自己的
+提交不计入，没有外部贡献的功能不加 @。
+
+致谢写在 Release 正文里（即 `notes`），这是**手写项**；README 的「代码贡献」头像块
+由 CI 自动刷新（见下文），两者互不替代。
+
 ## 产物命名约定
 
 | 平台 | 文件名 |
@@ -166,6 +183,13 @@ gh api repos/Sxuan-Coder/open-apex-drama/releases/latest --jq '.tag_name, .name'
 
 **权限要求**：`publish` job 使用仓库默认 `GITHUB_TOKEN`，需 `contents: write`
 （已在 workflow 中声明）。不再需要跨仓 PAT。
+
+### 贡献者头像（随发版刷新）
+
+`.github/workflows/contributors.yml`：同样由 `v*.*.*` tag 触发（也可手动触发），
+按 GitHub 贡献者接口重写 README「代码贡献」一段（`<!-- contributors:start/end -->`
+之间）的头像列表并提交到 `master`；名单没变则不提交。**不要手改这两个标记之间的
+内容**，下次发版会被覆盖；要调整样式改工作流里的模板。
 
 常见失败：
 
