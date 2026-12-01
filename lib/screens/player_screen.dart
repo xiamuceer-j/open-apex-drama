@@ -32,12 +32,13 @@ import '../theme/app_theme.dart';
 import '../widgets/danmaku_layer.dart';
 import '../widgets/danmaku_settings.dart';
 import '../widgets/player_actions_sheet.dart';
+import '../widgets/playback_controls.dart';
 import '../widgets/player_sheet_header.dart';
 import '../widgets/player_sleep_timer.dart';
 import '../widgets/poster_artwork.dart';
 import '../widgets/desktop_scope.dart';
 import '../widgets/desktop_player_frame.dart';
-import '../widgets/episode_button.dart';
+import '../widgets/episode_sheet.dart';
 
 /// 打开播放页。
 ///
@@ -243,11 +244,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 解码兜底进行中（防重入：兜底只对本页做一次）。
   bool _decodeFallbackInFlight = false;
-
-  /// issue #8：全档位 bytevc2 自动重解析的已试次数与对应集号
-  /// （换集即重置，上限见 _boot 内注释）。
-  int _undecodableRetries = 0;
-  int _undecodableRetryEpisode = -1;
 
   late int _episode;
   int _episodeCount = 0;
@@ -914,18 +910,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         if (buffering) {
           // core-idle also fires on pause/EOF. Only sustained data starvation
           // during actual playback should give the standby's bandwidth back.
-          _bufferingYieldTimer = Timer(const Duration(milliseconds: 500), () {
-            if (mounted &&
-                identical(_player, player) &&
-                !_loading &&
-                player.state.playing &&
-                !player.state.completed &&
-                player.state.buffering &&
-                player.state.buffer - player.state.position <
-                    const Duration(milliseconds: 500)) {
-              unawaited(_windowsPreloader.cancel());
-            }
-          });
+          _bufferingYieldTimer = Timer(
+            WindowsEpisodePreloader.starvationDelay,
+            () {
+              if (mounted &&
+                  identical(_player, player) &&
+                  !_loading &&
+                  WindowsEpisodePreloader.isStarved(player.state)) {
+                unawaited(_windowsPreloader.cancel());
+              }
+            },
+          );
         } else {
           unawaited(_maybePrebufferWindows());
         }
@@ -1305,44 +1300,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
       }
       usedCachedBundle = cached != null;
-      final PlaybackBundle bundle = cached ?? await repo.resolve(episode.id);
+      final PlaybackBundle bundle =
+          cached ?? await repo.resolveForPlayback(episode.id);
       if (superseded()) {
         return; // 页面已退出或已被更新的启动取代：不再 open，避免覆盖现场。
       }
       _bundle = bundle;
-      final StreamInfo chosen = _pickStream(bundle, stream);
-      if (chosen.url.isEmpty) {
-        throw StateError('没有可用播放地址');
-      }
-      // issue #8：全部清晰度都是 bytevc2 时 mpv 无法解码（画面黑屏但
-      // 弹幕正常）。服务端按解析时机切换编码，丢弃缓存重新解析大概率
-      // 能换到可解码流；重试上限 2 次、间隔 3s（解析额度限量），仍
-      // 失败才明示原因。
       if (bundle.allUndecodable) {
-        if (_undecodableRetryEpisode != episode.number) {
-          _undecodableRetryEpisode = episode.number;
-          _undecodableRetries = 0;
-        }
-        if (_undecodableRetries < 2) {
-          _undecodableRetries++;
-          repo.invalidate(episode.id);
-          await Future<void>.delayed(const Duration(seconds: 3));
-          if (superseded()) {
-            return;
-          }
-          unawaited(
-            _boot(
-              stream: stream,
-              resumeFrom: resumePosition,
-              resumeEpisode: resumeEpisode,
-              playWhenReady: _isWindowsPlatform
-                  ? _pendingPlayWhenReady
-                  : playWhenReady,
-              isQualitySwitch: isQualitySwitch,
-            ),
-          );
-          return;
-        }
         if (mounted) {
           setState(() {
             _loading = false;
@@ -1352,7 +1316,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
         return;
       }
-      _undecodableRetries = 0;
+      final chosen = _pickStream(bundle, stream);
+      if (chosen == null) {
+        throw StateError('没有可用播放地址');
+      }
 
       bool prepared = false;
       PlayerBundle? windowsOutput;
@@ -1421,28 +1388,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _cachedOpenErrorSub = sub;
       }
 
-      // 加密流：内容密钥交给 ffmpeg 解复用层（解密后编码器收到明文）。
-      // 每次重建 / 切流后都必须重设，否则黑屏或无声。
-      if (!prepared && (bundle.hasKey || _isWindowsPlatform)) {
-        await (player.platform as dynamic).setProperty(
-          'demuxer-lavf-o',
-          bundle.hasKey ? 'decryption_key=${bundle.contentKeyHex}' : '',
-        );
-      }
-      // 官方 UA：mpv 默认 UA 拉视频 CDN 会被拒（W2 Windows 实测 + POC
-      // 结论），open 前设置（媒体网络层每次 open 重置）。
       if (superseded()) return;
       if (!prepared) {
-        await (player.platform as dynamic).setProperty(
-          'user-agent',
-          kCdnUserAgent,
-        );
-        if (superseded()) return;
-        await player.open(
-          Media(chosen.url, start: mediaStart),
+        if (!await openPlaybackStream(
+          player,
+          bundle,
+          chosen,
+          start: mediaStart,
           play: _isWindowsPlatform ? false : playWhenReady,
-        );
-        if (superseded()) return;
+          clearKey: _isWindowsPlatform,
+          isCurrent: () => !superseded(),
+        )) {
+          return;
+        }
         if (_isWindowsPlatform) {
           final controller = windowsOutput?.controller ?? _controller;
           if (controller != null &&
@@ -1577,39 +1535,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 从 bundle 里挑出要播放的流：优先显式指定的档位，其次用户最近
   /// 选择的清晰度，最后按 [PlaybackBundle.preferred]（未加密 + 最高分辨率）。
   /// 同档位/兜底选择都优先跳过无法解码的流（bytevc2，issue #8）。
-  StreamInfo _pickStream(PlaybackBundle bundle, StreamInfo? requested) {
-    if (requested != null) {
-      for (final StreamInfo item in bundle.streams) {
-        if (item.definition == requested.definition &&
-            item.url.isNotEmpty &&
-            !item.undecodable) {
-          return item;
-        }
-      }
-      for (final StreamInfo item in bundle.streams) {
-        if (item.definition == requested.definition && item.url.isNotEmpty) {
-          return item;
-        }
-      }
-    }
-    if (_preferredDefinition.isNotEmpty) {
-      for (final StreamInfo item in bundle.streams) {
-        if (item.definition == _preferredDefinition &&
-            item.url.isNotEmpty &&
-            !item.undecodable) {
-          return item;
-        }
-      }
-      for (final StreamInfo item in bundle.streams) {
-        if (item.definition == _preferredDefinition && item.url.isNotEmpty) {
-          return item;
-        }
-      }
-    }
-    return bundle.decodablePreferred ??
-        bundle.preferred ??
-        const StreamInfo(definition: '未知', url: '', backupUrl: '');
-  }
+  StreamInfo? _pickStream(PlaybackBundle bundle, StreamInfo? requested) =>
+      (requested == null
+          ? null
+          : bundle.playableStream(definition: requested.definition)) ??
+      (_preferredDefinition.isEmpty
+          ? null
+          : bundle.playableStream(definition: _preferredDefinition)) ??
+      bundle.decodablePreferred;
 
   /// 清晰度切换：mediacodec_embed 下在旧 Player 上复用 Surface 直接
   /// open 新流可能黑屏，因此走 dispose → 重建 Player → [._boot] 重开
@@ -1692,6 +1625,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       resumeEpisode: resumeEpisode,
       playWhenReady: _isWindowsPlatform ? _pendingPlayWhenReady : playWhenReady,
     );
+  }
+
+  void _retryPlayback() {
+    _clearPrefetch();
+    _disposePreload();
+    unawaited(_retryWithoutCache());
   }
 
   /// 切档失败兜底：流 URL 带 expiresAt，过期是失败主因。
@@ -2353,8 +2292,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (!mounted) {
       return;
     }
-    final _EpisodePick? picked = await _showPlayerSheet<_EpisodePick>(
-      builder: (BuildContext context) => _EpisodeSheet(
+    final EpisodePick? picked = await _showPlayerSheet<EpisodePick>(
+      builder: (BuildContext context) => EpisodeSheet(
         episodes: _episodes,
         current: _episode,
         seasons: seasons,
@@ -2459,9 +2398,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (_switchingQuality) {
       return;
     }
+    final bundle = _bundle;
     final StreamInfo? picked = await _showPlayerSheet<StreamInfo>(
       builder: (BuildContext context) => _QualitySheet(
-        streams: _bundle?.streams ?? const <StreamInfo>[],
+        streams: bundle?.streams.where(bundle.canPlay).toList() ??
+            const <StreamInfo>[],
         currentDefinition: _currentStream?.definition ?? '',
       ),
     );
@@ -2804,7 +2745,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (!mounted || generation != _prefetchGeneration) {
         return;
       }
-      if (_episode != next - 1 || seriesId != _seriesId || !_prefetchEnabled) {
+      if (_episode != next - 1 ||
+          seriesId != _seriesId ||
+          !_prefetchEnabled ||
+          !bundle.hasPlayableStream) {
         return;
       }
       _prefetchedBundle = bundle;
@@ -2863,15 +2807,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         bundle == null ||
         episode == null ||
         _prefetchedEpisode != episode.number ||
-        player.state.buffering ||
-        player.state.duration <= Duration.zero) {
+        !WindowsEpisodePreloader.withinPreloadWindow(player.state, _rate)) {
       return;
     }
-    final remaining =
-        (player.state.duration - player.state.position).inMilliseconds / _rate;
-    if (remaining > 20000 || remaining < 0) return;
     final stream = _pickStream(bundle, null);
-    if (stream.url.isEmpty || stream.undecodable) return;
+    if (stream == null) return;
     await _windowsPreloader.prepare(
       WindowsPreloadTarget(
         seriesId: _seriesId,
@@ -2960,8 +2900,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (superseded()) {
         return;
       }
-      final StreamInfo chosen = _pickStream(bundle, _currentStream);
-      if (chosen.url.isEmpty || chosen.undecodable) {
+      final chosen = _pickStream(bundle, _currentStream);
+      if (chosen == null) {
         _preloadFailedEpisode = next;
         return;
       }
@@ -2976,17 +2916,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       await player.setVolume(0);
       await player.setRate(_rate);
-      if (bundle.hasKey) {
-        await (player.platform as dynamic).setProperty(
-          'demuxer-lavf-o',
-          'decryption_key=${bundle.contentKeyHex}',
-        );
+      if (!await openPlaybackStream(
+        player,
+        bundle,
+        chosen,
+        play: true,
+        isCurrent: () => !superseded(),
+      )) {
+        return;
       }
-      await (player.platform as dynamic).setProperty(
-        'user-agent',
-        kCdnUserAgent,
-      );
-      await player.open(Media(chosen.url));
       await player.setVolume(0);
       await player.pause();
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -3213,7 +3151,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         Positioned(
           top: 2,
           right: 4,
-          child: _GlassSquareButton(
+          child: PlaybackControlButton(
             icon: Icons.open_in_full_rounded,
             tooltip: '返回播放窗口',
             onPressed: _toggleMiniPlayer,
@@ -3229,7 +3167,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  _GlassSquareButton(
+                  PlaybackControlButton(
                     icon: Icons.replay_10_rounded,
                     tooltip: '后退 10 秒',
                     onPressed: () => _seekBy(const Duration(seconds: -10)),
@@ -3243,7 +3181,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     color: Colors.white,
                     onPressed: _togglePlay,
                   ),
-                  _GlassSquareButton(
+                  PlaybackControlButton(
                     icon: Icons.forward_10_rounded,
                     tooltip: '前进 10 秒',
                     onPressed: () => _seekBy(const Duration(seconds: 10)),
@@ -3274,7 +3212,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     return Row(
                       children: <Widget>[
                         Text(
-                          _formatDuration(total * fraction),
+                          formatPlaybackTime(total * fraction),
                           style: timeStyle,
                         ),
                         Expanded(
@@ -3288,7 +3226,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             thumbColor: Colors.white,
                             value: fraction,
                             semanticFormatterCallback: (value) =>
-                                _formatDuration(total * value),
+                                formatPlaybackTime(total * value),
                             onChangeStart: (value) =>
                                 setState(() => _miniSeekPreview = value),
                             onChanged: total > Duration.zero
@@ -3302,7 +3240,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             },
                           ),
                         ),
-                        Text(_formatDuration(total), style: timeStyle),
+                        Text(formatPlaybackTime(total), style: timeStyle),
                       ],
                     );
                   },
@@ -3380,7 +3318,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final Duration shown = _scrubbing
         ? _scrubTarget
         : (_player?.state.position ?? Duration.zero);
-    final String time = '${_formatDuration(shown)} / ${_formatDuration(total)}';
+    final String time =
+        '${formatPlaybackTime(shown)} / ${formatPlaybackTime(total)}';
     if (_scrubbing) {
       return (
         icon: shown >= (_player?.state.position ?? Duration.zero)
@@ -3448,7 +3387,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _videoWidth > 0 &&
         _videoHeight > 0;
     final Widget? miniPlayerButton = canEnterMiniPlayer
-        ? _GlassSquareButton(
+        ? PlaybackControlButton(
             icon: Icons.picture_in_picture_alt_rounded,
             tooltip: '打开小窗',
             onPressed: _toggleMiniPlayer,
@@ -3743,7 +3682,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       if (_error != null)
                         _CenteredStatus(
                           message: _error!,
-                          onRetry: windowsLocked ? null : _boot,
+                          onRetry: windowsLocked ? null : _retryPlayback,
                         ),
                       AnimatedOpacity(
                         key: const ValueKey('player-controls'),
@@ -3811,7 +3750,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  _GlassSquareButton(
+                                                  PlaybackControlButton(
                                                     icon:
                                                         Icons.lock_open_rounded,
                                                     tooltip: '锁定控制层',
@@ -3940,14 +3879,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                                             onTap:
                                                                 _showSpeedSheet,
                                                           ),
-                                                          _GlassSquareButton(
+                                                          PlaybackControlButton(
                                                             icon: Icons
                                                                 .high_quality_rounded,
                                                             tooltip: '清晰度',
                                                             onPressed:
                                                                 _showQualitySheet,
                                                           ),
-                                                          _GlassSquareButton(
+                                                          PlaybackControlButton(
                                                             icon: Icons
                                                                 .list_rounded,
                                                             tooltip: '选集',
@@ -3958,7 +3897,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                                         // 移动端竖屏：全屏与倍速在顶栏，
                                                         // Player 未就绪时底部不再兜底。
                                                         if (!compactControls)
-                                                          _GlassSquareButton(
+                                                          PlaybackControlButton(
                                                             icon:
                                                                 _fullscreenIndicator
                                                                 ? Icons
@@ -4085,7 +4024,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                               }
                                             }
                                           : null,
-                                      child: _GlassSquareButton(
+                                      child: PlaybackControlButton(
                                         icon: Icons.lock_rounded,
                                         tooltip: '解除锁定',
                                         onPressed: _toggleLock,
@@ -4324,7 +4263,7 @@ class _PlayerTopBar extends StatelessWidget {
           if (showMobileActions) ...<Widget>[
             _RailTextAction(label: speedLabel, onTap: onSpeed ?? () {}),
             const SizedBox(width: 4),
-            _GlassSquareButton(
+            PlaybackControlButton(
               icon: isFullscreen
                   ? Icons.fullscreen_exit_rounded
                   : Icons.fullscreen_rounded,
@@ -4334,29 +4273,6 @@ class _PlayerTopBar extends StatelessWidget {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _GlassSquareButton extends StatelessWidget {
-  const _GlassSquareButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 20, color: Colors.white.withValues(alpha: 0.86)),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     );
   }
 }
@@ -4472,16 +4388,6 @@ int swipeCommitDirection({
   return 0;
 }
 
-String _formatDuration(Duration value) {
-  final int totalSeconds = value.inSeconds;
-  final int minutes = (totalSeconds ~/ 60) % 60;
-  final int seconds = totalSeconds % 60;
-  final int hours = totalSeconds ~/ 3600;
-  final String mm = minutes.toString().padLeft(2, '0');
-  final String ss = seconds.toString().padLeft(2, '0');
-  return hours > 0 ? '$hours:$mm:$ss' : '$mm:$ss';
-}
-
 /// 底部控制区（参考桌面播放器惯例）：
 /// 上行——当前时间、全宽细进度条、总时长两端对齐；
 /// 下行——上一集 / 播放暂停 / 下一集 / 静音 + 内联音量条靠左，
@@ -4553,23 +4459,25 @@ class _PlaybackProgress extends StatelessWidget {
         key: const ValueKey('desktop-transport'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
-            label: '播放进度 ${(fraction * 100).round()}%',
-            child: _ProgressBar(value: fraction, onSeek: onSeek),
+          PlaybackProgressBar(
+            player: player,
+            value: fraction,
+            onSeek: onSeek,
+            seekWhileDragging: true,
           ),
           Row(
             children: [
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 tooltip: playing ? '暂停' : '播放',
                 onPressed: onTogglePlay,
               ),
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: Icons.skip_previous_rounded,
                 tooltip: '上一集',
                 onPressed: onPrevious,
               ),
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: Icons.skip_next_rounded,
                 tooltip: '下一集',
                 onPressed: onNext,
@@ -4578,20 +4486,20 @@ class _PlaybackProgress extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Text(
-                    '${_formatDuration(position)} / ${_formatDuration(total)}',
+                    '${formatPlaybackTime(position)} / ${formatPlaybackTime(total)}',
                     style: const TextStyle(fontSize: 11, color: Colors.white70),
                   ),
                 ),
               const Spacer(),
               if (wide) ...[
-                _GlassSquareButton(
+                PlaybackControlButton(
                   icon: danmakuOn
                       ? Icons.subtitles_outlined
                       : Icons.subtitles_off_outlined,
                   tooltip: danmakuOn ? '关闭弹幕' : '开启弹幕',
                   onPressed: onToggleDanmaku!,
                 ),
-                _GlassSquareButton(
+                PlaybackControlButton(
                   icon: favorite ? Icons.favorite : Icons.favorite_border,
                   tooltip: favorite ? '取消收藏' : '收藏',
                   onPressed: onFavorite!,
@@ -4599,12 +4507,12 @@ class _PlaybackProgress extends StatelessWidget {
               ],
               _RailTextAction(label: speedLabel, onTap: onSpeed),
               if (wide)
-                _GlassSquareButton(
+                PlaybackControlButton(
                   icon: Icons.high_quality_outlined,
                   tooltip: '清晰度',
                   onPressed: onShowQuality,
                 ),
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: muted
                     ? Icons.volume_off_outlined
                     : Icons.volume_up_outlined,
@@ -4631,7 +4539,7 @@ class _PlaybackProgress extends StatelessWidget {
                     ),
                   ),
                 ),
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: Icons.list_rounded,
                 tooltip: '选集',
                 onPressed: onOpenEpisodes,
@@ -4681,7 +4589,7 @@ class _PlaybackProgress extends StatelessWidget {
                 },
               ),
               ?miniPlayerButton,
-              _GlassSquareButton(
+              PlaybackControlButton(
                 icon: isFullscreen
                     ? Icons.fullscreen_exit_rounded
                     : Icons.fullscreen_rounded,
@@ -4723,7 +4631,7 @@ class _PlaybackProgress extends StatelessWidget {
                     Row(
                       children: <Widget>[
                         Text(
-                          _formatDuration(position),
+                          formatPlaybackTime(position),
                           style: TextStyle(
                             fontSize: 11,
                             height: 1.2,
@@ -4731,21 +4639,18 @@ class _PlaybackProgress extends StatelessWidget {
                           ),
                         ),
                         Expanded(
-                          child: Semantics(
-                            label: '播放进度 ${(fraction * 100).round()}%',
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              child: _ProgressBar(
-                                value: fraction,
-                                onSeek: onSeek,
-                              ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: PlaybackProgressBar(
+                              player: player,
+                              value: fraction,
+                              onSeek: onSeek,
+                              seekWhileDragging: true,
                             ),
                           ),
                         ),
                         Text(
-                          _formatDuration(total),
+                          formatPlaybackTime(total),
                           style: TextStyle(
                             fontSize: 11,
                             height: 1.2,
@@ -4760,7 +4665,7 @@ class _PlaybackProgress extends StatelessWidget {
                         // 移动端竖屏：点画面暂停、上下滑切集；全屏与倍速
                         // 已上移到顶栏，底部只留时间与进度条。
                         if (!compact) ...<Widget>[
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: Icons.skip_previous_rounded,
                             tooltip: '上一集',
                             onPressed: onPrevious,
@@ -4785,13 +4690,13 @@ class _PlaybackProgress extends StatelessWidget {
                               ),
                             ),
                           ),
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: Icons.skip_next_rounded,
                             tooltip: '下一集',
                             onPressed: onNext,
                           ),
                           const SizedBox(width: 6),
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: muted
                                 ? Icons.volume_off_rounded
                                 : Icons.volume_up_rounded,
@@ -4829,18 +4734,18 @@ class _PlaybackProgress extends StatelessWidget {
                             ),
                           ),
                           _RailTextAction(label: speedLabel, onTap: onSpeed),
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: Icons.high_quality_rounded,
                             tooltip: '清晰度',
                             onPressed: onShowQuality,
                           ),
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: Icons.list_rounded,
                             tooltip: '选集',
                             onPressed: onOpenEpisodes,
                           ),
                           ?miniPlayerButton,
-                          _GlassSquareButton(
+                          PlaybackControlButton(
                             icon: isFullscreen
                                 ? Icons.fullscreen_exit_rounded
                                 : Icons.fullscreen_rounded,
@@ -4887,76 +4792,6 @@ class _RailTextAction extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({required this.value, required this.onSeek});
-
-  final double value;
-  final ValueChanged<double> onSeek;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 22,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double width = constraints.maxWidth;
-          final double playedWidth = width * value;
-
-          void handle(Offset localPosition) {
-            if (width <= 0) {
-              return;
-            }
-            onSeek((localPosition.dx / width).clamp(0.0, 1.0));
-          }
-
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (TapDownDetails details) =>
-                handle(details.localPosition),
-            onHorizontalDragUpdate: (DragUpdateDetails details) =>
-                handle(details.localPosition),
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              children: <Widget>[
-                Container(
-                  height: 2,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    borderRadius: BorderRadius.circular(1),
-                  ),
-                ),
-                Container(
-                  width: playedWidth,
-                  height: 2,
-                  decoration: BoxDecoration(
-                    color: AppTokens.immersiveAccent,
-                    borderRadius: BorderRadius.circular(1),
-                  ),
-                ),
-                Positioned(
-                  left: (playedWidth - 4).clamp(0, width),
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppTokens.immersiveAccent,
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        width: 1,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
@@ -5299,244 +5134,6 @@ class _AutoPlaySwitch extends StatelessWidget {
   }
 }
 
-/// 选集面板：季 chips + 分集网格。
-///
-/// 点季只切换"当前要选哪一季的分集列表"，不立即换播放画面；
-/// 选中某一集后才把「季 + 集」一起交给播放页，避免误点季就跳走。
-class _EpisodeSheet extends StatefulWidget {
-  const _EpisodeSheet({
-    required this.episodes,
-    required this.current,
-    required this.seasons,
-    required this.currentSeriesId,
-    required this.loadEpisodes,
-  });
-
-  /// 当前播放季的分集（首屏直接复用，不重复请求）。
-  final List<EpisodeInfo> episodes;
-  final int current;
-
-  /// 多季剧的季列表；不足两季时不显示季行。
-  final List<SeasonInfo> seasons;
-  final String currentSeriesId;
-
-  /// 按季拉分集；点其他季时按需调用。
-  final Future<List<EpisodeInfo>> Function(String seriesId) loadEpisodes;
-
-  @override
-  State<_EpisodeSheet> createState() => _EpisodeSheetState();
-}
-
-class _EpisodeSheetState extends State<_EpisodeSheet> {
-  late String _seriesId = widget.currentSeriesId;
-  late List<EpisodeInfo> _episodes = widget.episodes;
-  bool _loading = false;
-  String? _error;
-
-  /// 季切换请求序号：连点多个季时只认最后一次的结果。
-  int _seasonToken = 0;
-
-  Future<void> _selectSeason(SeasonInfo season) async {
-    if (season.seriesId == _seriesId) {
-      return;
-    }
-    final int token = ++_seasonToken;
-    final bool empty = season.episodeCount <= 0;
-    setState(() {
-      _seriesId = season.seriesId;
-      _episodes = const <EpisodeInfo>[];
-      _error = empty ? '该季暂未开播，敬请期待' : null;
-      _loading = !empty;
-    });
-    if (empty) {
-      return;
-    }
-    try {
-      final List<EpisodeInfo> list = await widget.loadEpisodes(season.seriesId);
-      if (!mounted || token != _seasonToken) {
-        return;
-      }
-      setState(() {
-        _episodes = list;
-        _loading = false;
-        _error = list.isEmpty ? '该季暂未开播，敬请期待' : null;
-      });
-    } on ApiException catch (error) {
-      if (!mounted || token != _seasonToken) {
-        return;
-      }
-      setState(() {
-        _loading = false;
-        _error = error.userMessage;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final double maxHeight = MediaQuery.sizeOf(context).height * 0.62;
-    final bool sameSeason = _seriesId == widget.currentSeriesId;
-    final String subtitle = _loading
-        ? '加载中'
-        : _episodes.isEmpty
-        ? '暂无分集'
-        : '共${_episodes.length}集';
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            PlayerSheetHeader(title: '选集', subtitle: subtitle),
-            if (widget.seasons.length > 1)
-              SizedBox(
-                height: 40,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  itemCount: widget.seasons.length,
-                  separatorBuilder: (BuildContext _, int _) =>
-                      const SizedBox(width: 8),
-                  itemBuilder: (BuildContext context, int index) {
-                    final SeasonInfo season = widget.seasons[index];
-                    final bool selected = season.seriesId == _seriesId;
-                    return Material(
-                      color: selected
-                          ? AppTokens.immersiveAccent
-                          : Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        // 只切换列表，不换播放画面；选集后再一起切。
-                        onTap: () => _selectSeason(season),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Center(
-                            child: Text(
-                              season.index > 0
-                                  ? '第${season.index}季'
-                                  : season.title,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                height: 1.1,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                                color: selected
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.78),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            Flexible(child: _buildBody(context, sameSeason)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBody(BuildContext context, bool sameSeason) {
-    if (_loading) {
-      return _hint('正在加载分集…');
-    }
-    if (_error != null) {
-      return _hint(_error!);
-    }
-    if (_episodes.isEmpty) {
-      return _hint('分集还在加载，请稍候…');
-    }
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints box) {
-        // 格子尺寸随弹层宽度收紧：桌面宽弹层 10 列、
-        // 中等 7 列、手机 5 列，避免百集面板被巨格撑爆。
-        final double width = box.maxWidth;
-        final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
-        return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: 7,
-            crossAxisSpacing: 7,
-            childAspectRatio: 1.6,
-          ),
-          itemCount: _episodes.length,
-          itemBuilder: (BuildContext context, int index) {
-            final EpisodeInfo episode = _episodes[index];
-            final bool selected =
-                sameSeason && episode.number == widget.current;
-            // 服务端禁止播放的分集不可选，避免点了才失败。
-            final bool enabled = episode.playable;
-            if (isWindowsDesktop) {
-              return EpisodeButton(
-                number: episode.number,
-                selected: selected,
-                enabled: enabled,
-                onPressed: () => Navigator.of(context).pop(
-                  _EpisodePick(seriesId: _seriesId, number: episode.number),
-                ),
-              );
-            }
-            return Material(
-              color: !enabled
-                  ? Colors.white.withValues(alpha: 0.04)
-                  : selected
-                  ? AppTokens.immersiveAccent
-                  : Colors.white.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(7),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: enabled
-                    ? () => Navigator.of(context).pop(
-                        _EpisodePick(
-                          seriesId: _seriesId,
-                          number: episode.number,
-                        ),
-                      )
-                    : null,
-                child: Center(
-                  child: Text(
-                    '${episode.number}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.1,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: !enabled
-                          ? Colors.white.withValues(alpha: 0.30)
-                          : selected
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _hint(String message) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-      child: Text(
-        message,
-        style: TextStyle(
-          fontSize: 12.5,
-          color: Colors.white.withValues(alpha: 0.52),
-        ),
-      ),
-    );
-  }
-}
-
 /// 清晰度面板：列出当前分集的全部候选流，当前档高亮。
 /// 点选后 pop 回 [StreamInfo]，由播放页执行切档。
 class _QualitySheet extends StatelessWidget {
@@ -5707,12 +5304,4 @@ class _SpeedSheet extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 选集弹层的返回值：seriesId 与集号。换季时 seriesId 变化、集号回到 1。
-class _EpisodePick {
-  const _EpisodePick({required this.seriesId, required this.number});
-
-  final String seriesId;
-  final int number;
 }

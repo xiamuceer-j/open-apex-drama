@@ -26,6 +26,9 @@ class DesktopDramaDetail extends ConsumerStatefulWidget {
 }
 
 class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
+  static const _episodePreviewLimit = 30;
+  static final _episodeCountTag = RegExp(r'^全\s*\d+\s*集$');
+
   String? _selectedSeason;
   bool _expandedDescription = false;
   bool _allEpisodes = false;
@@ -49,9 +52,8 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
     final asyncDetail = ref.watch(seriesDetailProvider(widget.drama.id));
     final detail = asyncDetail.value;
     final drama = detail?.drama ?? widget.drama;
-    final seasons = detail?.isMultiSeason == true
-        ? detail!.seasons
-        : <SeasonInfo>[];
+    final seasonsAsync = ref.watch(seriesSeasonsProvider(widget.drama.id));
+    final seasons = seasonsAsync.value ?? const <SeasonInfo>[];
     final history = ref.watch(historyProvider).value ?? <WatchSnapshot>[];
     final ids = {drama.id, ...seasons.map((s) => s.seriesId)};
     final matching = history.where((h) => ids.contains(h.seriesId));
@@ -62,22 +64,34 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
         seasons
             .where((s) => s.seriesId == (_selectedSeason ?? latest?.seriesId))
             .firstOrNull ??
-        detail?.currentSeason;
-    final activeDrama = dramaForSeason(drama, seasons.isEmpty ? null : season);
+        seasons.where((s) => s.seriesId == widget.drama.id).firstOrNull ??
+        seasons.firstOrNull;
+    final activeDrama = dramaForSeason(drama, season);
     final record = history
         .where((h) => h.seriesId == activeDrama.id)
         .firstOrNull;
     final episodesAsync = ref.watch(episodesProvider(activeDrama.id));
-    final episodes = episodesAsync.value ?? <EpisodeInfo>[];
+    final loadedEpisodes = episodesAsync.asData?.value;
+    final episodes =
+        !seasonsAsync.isLoading &&
+            !episodesAsync.isLoading &&
+            loadedEpisodes != null
+        ? ([...loadedEpisodes]..sort((a, b) => a.number.compareTo(b.number)))
+        : const <EpisodeInfo>[];
     final total = episodes.length;
+    final visibleEpisodes = _allEpisodes
+        ? episodes
+        : episodes.take(_episodePreviewLimit);
+    final recordedEpisode = record != null
+        ? episodes
+              .where((e) => e.number == record.lastEpisodeNumber && e.playable)
+              .firstOrNull
+        : null;
+    final resumeFromHistory = record?.isInProgress == true
+        ? recordedEpisode
+        : null;
     final resumeEpisode =
-        episodes
-            .where((e) => e.number == record?.lastEpisodeNumber)
-            .firstOrNull ??
-        episodes.where((e) => e.playable).firstOrNull ??
-        episodes.firstOrNull;
-    final resume = resumeEpisode?.number ?? 1;
-    final canPlay = resumeEpisode?.playable == true;
+        recordedEpisode ?? episodes.where((e) => e.playable).firstOrNull;
     final isFavorite = ref.watch(isFavoriteProvider(drama.id));
     Future<void> play(int number) async {
       if (episodes.where((e) => e.number == number).firstOrNull?.playable !=
@@ -93,9 +107,15 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
     }
 
     final playButton = FilledButton.icon(
-      onPressed: canPlay ? () => play(resume) : null,
+      onPressed: resumeEpisode == null
+          ? null
+          : () => play(resumeEpisode.number),
       icon: const Icon(Icons.play_arrow_rounded, size: 20),
-      label: Text(record?.isInProgress == true ? '继续播放 · 第 $resume 集' : '立即播放'),
+      label: Text(
+        resumeFromHistory == null
+            ? '立即播放'
+            : '继续播放 · 第 ${resumeFromHistory.number} 集',
+      ),
     );
     final summary = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,12 +129,11 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final tag in {
-              ...drama.tags,
-              drama.category,
-            }.where((t) => t.isNotEmpty))
+            for (final tag in {...drama.tags, drama.category}.where(
+              (t) => t.isNotEmpty && !_episodeCountTag.hasMatch(t.trim()),
+            ))
               _tag(tag),
-            if (activeDrama.episodes > 0) _tag('全 ${activeDrama.episodes} 集'),
+            if (total > 0) _tag('全 $total 集'),
           ],
         ),
         if (drama.description.isNotEmpty) ...[
@@ -239,7 +258,10 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            if (seasons.length > 1)
+                            if (!seasonsAsync.isLoading &&
+                                seasons.length > 1 &&
+                                (!episodesAsync.isLoading ||
+                                    _selectedSeason != null))
                               Padding(
                                 padding: const EdgeInsets.only(top: 14),
                                 child: Wrap(
@@ -254,15 +276,26 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                               : s.title,
                                         ),
                                         selected: s.seriesId == activeDrama.id,
-                                        onSelected: (_) => setState(() {
-                                          _selectedSeason = s.seriesId;
-                                          _allEpisodes = false;
-                                        }),
+                                        onSelected: (selected) {
+                                          if (!selected) return;
+                                          setState(() {
+                                            _selectedSeason = s.seriesId;
+                                            _allEpisodes = false;
+                                          });
+                                        },
                                       ),
                                   ],
                                 ),
                               ),
                             const SizedBox(height: 16),
+                            if (seasonsAsync.hasError &&
+                                !seasonsAsync.isLoading)
+                              TextButton(
+                                onPressed: () => ref.invalidate(
+                                  seriesSeasonsProvider(widget.drama.id),
+                                ),
+                                child: const Text('季列表加载失败，重试'),
+                              ),
                             if (episodes.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
@@ -271,24 +304,31 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                   runSpacing: 6,
                                   children: [
                                     Text(
-                                      '${episodes.first.number}–${(_allEpisodes ? episodes : episodes.take(30)).last.number} 集 · 共 $total 集',
+                                      '${visibleEpisodes.first.number}–${visibleEpisodes.last.number} 集 · 共 $total 集',
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: colors.textSecondary,
                                       ),
                                     ),
-                                    Text(
-                                      '当前第 $resume 集',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: colors.brand,
+                                    if (resumeFromHistory != null)
+                                      Text(
+                                        '续播第 ${resumeFromHistory.number} 集',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: colors.brand,
+                                        ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),
-                            if (episodesAsync.isLoading)
-                              const LinearProgressIndicator()
+                            if (seasonsAsync.isLoading)
+                              const LinearProgressIndicator(
+                                semanticsLabel: '正在加载季列表',
+                              )
+                            else if (episodesAsync.isLoading)
+                              const LinearProgressIndicator(
+                                semanticsLabel: '正在加载分集',
+                              )
                             else if (episodesAsync.hasError)
                               TextButton(
                                 onPressed: () => ref.invalidate(
@@ -310,17 +350,16 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                   final buttonWidth =
                                       (box.maxWidth - (columns - 1) * 8) /
                                       columns;
-                                  final visible = _allEpisodes
-                                      ? episodes
-                                      : episodes.take(30);
                                   return Wrap(
                                     spacing: 8,
                                     runSpacing: 8,
                                     children: [
-                                      for (final episode in visible)
+                                      for (final episode in visibleEpisodes)
                                         EpisodeButton(
                                           number: episode.number,
-                                          selected: episode.number == resume,
+                                          selected:
+                                              episode.number ==
+                                              resumeEpisode?.number,
                                           enabled: episode.playable,
                                           width: buttonWidth,
                                           onPressed: () => play(episode.number),
@@ -329,7 +368,7 @@ class _DesktopDramaDetailState extends ConsumerState<DesktopDramaDetail> {
                                   );
                                 },
                               ),
-                            if (!_allEpisodes && total > 30)
+                            if (!_allEpisodes && total > _episodePreviewLimit)
                               Center(
                                 child: TextButton(
                                   onPressed: () =>

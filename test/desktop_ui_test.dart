@@ -10,6 +10,7 @@ import 'package:apexduanju/app.dart';
 import 'package:apexduanju/data/local/watch_store.dart';
 import 'package:apexduanju/data/mock_data.dart';
 import 'package:apexduanju/data/repository/mock_repositories.dart';
+import 'package:apexduanju/models/drama.dart';
 import 'package:apexduanju/providers/data_providers.dart';
 import 'package:apexduanju/providers/watch_providers.dart';
 import 'package:apexduanju/screens/drama_detail_screen.dart';
@@ -31,6 +32,7 @@ import 'package:apexduanju/screens/desktop_drama_detail.dart';
 import 'package:apexduanju/screens/desktop_settings.dart';
 import 'package:apexduanju/screens/webdav_sync_screen.dart';
 import 'package:apexduanju/widgets/drama_card.dart';
+import 'package:apexduanju/widgets/episode_button.dart';
 import 'package:apexduanju/widgets/poster_artwork.dart';
 
 import 'support/fake_platform_player.dart';
@@ -443,6 +445,154 @@ void main() {
   );
 
   testWidgets(
+    'desktop detail waits for seasons and episodes without waiting for recommendations',
+    (tester) async {
+      final detail = Completer<SeriesDetailData>();
+      final seasons = Completer<List<SeasonInfo>>();
+      final firstEpisodes = Completer<List<EpisodeInfo>>();
+      final secondEpisodes = Completer<List<EpisodeInfo>>();
+      final loads = <String>[];
+      const second = SeasonInfo(
+        seriesId: 'second-season',
+        title: '第二季',
+        index: 2,
+        episodeCount: 1,
+      );
+      EpisodeInfo episode(String seriesId, int number) => EpisodeInfo(
+        id: '$seriesId-$number',
+        seriesId: seriesId,
+        number: number,
+        title: '',
+        playable: true,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            seriesDetailProvider(mockHero.id)
+                .overrideWith((_) => detail.future),
+            catalogRepositoryProvider.overrideWithValue(
+              _DelayedSeasonCatalog(seasons.future),
+            ),
+            episodesProvider(mockHero.id).overrideWith((_) {
+              loads.add(mockHero.id);
+              return firstEpisodes.future;
+            }),
+            episodesProvider(second.seriesId)
+                .overrideWith((_) => secondEpisodes.future),
+          ],
+          child: MaterialApp(home: DesktopDramaDetail(drama: mockHero)),
+        ),
+      );
+
+      expect(loads, [mockHero.id]);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byType(EpisodeButton), findsNothing);
+
+      seasons.complete([
+        SeasonInfo(
+          seriesId: mockHero.id,
+          title: '第一季',
+          index: 1,
+          episodeCount: 6,
+        ),
+        second,
+      ]);
+      await tester.pump();
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.byType(EpisodeButton), findsNothing);
+
+      firstEpisodes.complete([
+        episode(mockHero.id, 4),
+        episode(mockHero.id, 1),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('第 1 季'), findsOneWidget);
+      expect(find.text('1–4 集 · 共 2 集'), findsOneWidget);
+      expect(find.text('全 2 集'), findsOneWidget);
+      expect(find.textContaining('当前第'), findsNothing);
+      expect(find.byTooltip('第 1 集'), findsOneWidget);
+
+      detail.complete(
+        SeriesDetailData(
+          drama: Drama(
+            id: mockHero.id,
+            title: mockHero.title,
+            kind: '漫剧',
+            category: '漫剧',
+            tags: const ['全6集', '全 5 集'],
+            episodes: 6,
+            rating: 0,
+            viewers: '',
+            description: '',
+            coverColors: mockHero.coverColors,
+            episodeTitles: const [],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('全6集'), findsNothing);
+      expect(find.text('全 5 集'), findsNothing);
+      expect(find.text('全 2 集'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('第 2 季'));
+      await tester.tap(find.text('第 2 季'));
+      await tester.pump();
+      expect(find.text('第 1 季'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(EpisodeButton), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '立即播放'))
+            .onPressed,
+        isNull,
+      );
+
+      secondEpisodes.complete([episode(second.seriesId, 3)]);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('第 3 集'), findsOneWidget);
+      expect(find.byTooltip('第 1 集'), findsNothing);
+      expect(find.text('全 1 集'), findsOneWidget);
+    },
+    variant: windows,
+  );
+
+  testWidgets(
+    'desktop detail keeps episodes playable if seasons fail and can retry',
+    (tester) async {
+      var attempts = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          retry: (_, _) => null,
+          overrides: [
+            seriesDetailProvider(mockHero.id)
+                .overrideWith((_) async => SeriesDetailData(drama: mockHero)),
+            seriesSeasonsProvider(mockHero.id).overrideWith((_) async {
+              if (attempts++ == 0) throw StateError('season request failed');
+              return [];
+            }),
+            playbackRepositoryProvider.overrideWithValue(
+              MockPlaybackRepository(),
+            ),
+          ],
+          child: MaterialApp(home: DesktopDramaDetail(drama: mockHero)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final retry = find.text('季列表加载失败，重试');
+      final play = find.widgetWithText(FilledButton, '立即播放');
+      expect(tester.widget<FilledButton>(play).onPressed, isNotNull);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      expect(find.byTooltip('第 1 集'), findsOneWidget);
+    },
+    variant: windows,
+  );
+
+  testWidgets(
     'desktop detail resumes the recorded season and disables unreleased seasons',
     (tester) async {
       const second = SeasonInfo(
@@ -471,21 +621,17 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            seriesDetailProvider(mockHero.id).overrideWith(
-              (ref) async => SeriesDetailData(
-                drama: mockHero,
-                isMultiSeason: true,
-                seasons: [
-                  SeasonInfo(
-                    seriesId: mockHero.id,
-                    title: '第一季',
-                    index: 1,
-                    episodeCount: 6,
-                  ),
-                  second,
-                  unreleased,
-                ],
-              ),
+            seriesSeasonsProvider(mockHero.id).overrideWith(
+              (ref) async => [
+                SeasonInfo(
+                  seriesId: mockHero.id,
+                  title: '第一季',
+                  index: 1,
+                  episodeCount: 6,
+                ),
+                second,
+                unreleased,
+              ],
             ),
             episodesProvider(second.seriesId).overrideWith(
               (ref) async => List.generate(
@@ -551,6 +697,7 @@ void main() {
           overrides: [
             seriesDetailProvider(mockHero.id)
                 .overrideWith((ref) async => SeriesDetailData(drama: mockHero)),
+            seriesSeasonsProvider(mockHero.id).overrideWith((ref) async => []),
             episodesProvider(mockHero.id).overrideWith(
               (ref) async => [
                 EpisodeInfo(
@@ -692,6 +839,15 @@ void main() {
     },
     variant: windows,
   );
+}
+
+class _DelayedSeasonCatalog extends MockCatalogRepository {
+  _DelayedSeasonCatalog(this.seasons);
+
+  final Future<List<SeasonInfo>> seasons;
+
+  @override
+  Future<List<SeasonInfo>> seriesSeasons(String seriesId) => seasons;
 }
 
 class _UnavailablePlaybackRepository extends MockPlaybackRepository {

@@ -10,7 +10,7 @@ import '../mock_data.dart';
 import 'repositories.dart';
 
 /// mock 演示数据实现：离线兜底与测试用。
-class MockCatalogRepository implements CatalogRepository {
+class MockCatalogRepository extends CatalogRepository {
   /// 演示分页的每页条数：让 12 部演示数据正好分成两页，
   /// 首页与「换一换」都能观察到内容变化。
   static const int _discoverPageSize = 6;
@@ -166,7 +166,7 @@ class MockRankRepository implements RankRepository {
   }
 }
 
-class MockPlaybackRepository implements PlaybackRepository {
+class MockPlaybackRepository extends PlaybackRepository {
   /// 公共测试流（Big Buck Bunny HLS），用于离线验证播放器链路。
   static const String _testHls =
       'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';

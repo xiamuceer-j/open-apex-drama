@@ -125,6 +125,12 @@ final episodesProvider =
   return ref.watch(playbackRepositoryProvider).episodes(seriesId);
 });
 
+/// 季列表与详情推荐独立加载，网络结果由目录仓库缓存。
+final seriesSeasonsProvider = FutureProvider.autoDispose
+    .family<List<SeasonInfo>, String>((Ref ref, String seriesId) {
+      return ref.watch(catalogRepositoryProvider).seriesSeasons(seriesId);
+    });
+
 /// 详情页聚合（完整数据 + 多季 + 相关推荐）。
 final seriesDetailProvider =
     FutureProvider.family<SeriesDetailData, String>((Ref ref, String seriesId) {

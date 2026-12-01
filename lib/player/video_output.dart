@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+import '../models/playback.dart';
 
 /// 播放流请求使用的 User-Agent（官方客户端 UA，机型与 SDK 默认注册的
 /// 匿名设备小米 14 一致）。W2 Windows 实测：mpv 默认 UA（libmpv）拉
@@ -9,6 +12,36 @@ import 'package:media_kit_video/media_kit_video.dart';
 const String kCdnUserAgent =
     'com.phoenix.newsclient/7.9.3 (Linux; Android 14; 23127PN0CC; '
     'Build/UKQ1.230917.001;)';
+
+/// Configures the CDN request before each native open, including after a
+/// change of episode or stream. Each await is a cancellation boundary.
+Future<bool> openPlaybackStream(
+  Player player,
+  PlaybackBundle bundle,
+  StreamInfo stream, {
+  required bool play,
+  required bool Function() isCurrent,
+  bool clearKey = false,
+  Duration? start,
+  Map<String, String> properties = const {},
+}) async {
+  final platform = player.platform as dynamic;
+  final options = {
+    if (bundle.hasKey || clearKey)
+      'demuxer-lavf-o': bundle.hasKey
+          ? 'decryption_key=${bundle.contentKeyHex}'
+          : '',
+    'user-agent': kCdnUserAgent,
+    ...properties,
+  };
+  for (final entry in options.entries) {
+    if (!isCurrent()) return false;
+    await platform.setProperty(entry.key, entry.value);
+  }
+  if (!isCurrent()) return false;
+  await player.open(Media(stream.url, start: start), play: play);
+  return isCurrent();
+}
 
 /// 视频渲染输出模式。
 ///
@@ -67,10 +100,7 @@ VideoControllerConfiguration videoOutputConfiguration(VideoOutputMode mode) {
         hwdec: 'mediacodec',
       );
     case VideoOutputMode.gpu:
-      return const VideoControllerConfiguration(
-        vo: 'gpu',
-        hwdec: 'auto-safe',
-      );
+      return const VideoControllerConfiguration(vo: 'gpu', hwdec: 'auto-safe');
     case VideoOutputMode.texture:
       // 决断实验：enableHardwareAcceleration=false 排查 ANGLE/D3D11 路径死锁。
       return const VideoControllerConfiguration(

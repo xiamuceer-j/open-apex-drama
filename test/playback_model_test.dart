@@ -46,6 +46,19 @@ void main() {
       expect(picked!.definition, '720p');
     });
 
+    test('有密钥时可回退到加密的 bytevc1 档位', () {
+      final bundle = PlaybackBundle(
+        episodeId: 'e1',
+        contentKeyHex: 'test-key',
+        streams: [
+          _stream('1080p', 1080, codec: 'bytevc2', protected: true),
+          _stream('720p', 720, codec: 'bytevc1', protected: true),
+        ],
+      );
+
+      expect(bundle.decodablePreferred?.definition, '720p');
+    });
+
     test('preferred 仍可能选中 bytevc2（兜底由播放器层提示）', () {
       final PlaybackBundle bundle = PlaybackBundle(
         episodeId: 'e1',

@@ -14,7 +14,7 @@ import '../remote/openhongguo_service.dart';
 import 'repositories.dart';
 
 /// 基于水果端 SDK 的实现。
-class SdkCatalogRepository implements CatalogRepository {
+class SdkCatalogRepository extends CatalogRepository {
   SdkCatalogRepository({OpenhongguoService? service, DateTime Function()? now})
       : _service = service ?? OpenhongguoService.instance,
         _now = now ?? DateTime.now;
@@ -310,7 +310,38 @@ class SdkCatalogRepository implements CatalogRepository {
   /// 不各自消耗一次目录额度。
   final Map<String, Future<SeriesDetailData>> _detailInFlight =
       <String, Future<SeriesDetailData>>{};
+  final _seasonCache = <String, ({List<SeasonInfo> seasons, DateTime expires})>{};
+  final _seasonInFlight = <String, Future<List<SeasonInfo>>>{};
   final Map<String, _CachedFeed> _kindFeedCache = <String, _CachedFeed>{};
+
+  @override
+  Future<List<SeasonInfo>> seriesSeasons(String seriesId) async {
+    final cached = _seasonCache[seriesId];
+    if (cached != null && _now().isBefore(cached.expires)) {
+      return cached.seasons;
+    }
+    return _dedupe(_seasonInFlight, seriesId, () async {
+      final album = await _guard((client) => client.seasons(seriesId));
+      final seasons = List<SeasonInfo>.unmodifiable([
+        for (final season in album.seasons)
+          SeasonInfo(
+            seriesId: season.seriesId,
+            title: season.title,
+            index: season.index,
+            episodeCount: season.episodeCount,
+          ),
+      ]);
+      _seasonCache.remove(seriesId);
+      _seasonCache[seriesId] = (
+        seasons: seasons,
+        expires: _now().add(_detailCacheTtl),
+      );
+      if (_seasonCache.length > _detailCacheLimit) {
+        _seasonCache.remove(_seasonCache.keys.first);
+      }
+      return seasons;
+    });
+  }
 
   @override
   Future<SeriesDetailData> seriesDetail(String seriesId) {
@@ -338,14 +369,14 @@ class SdkCatalogRepository implements CatalogRepository {
         final Future<Recommend> recommendFuture = client.seriesRecommend(
           seriesId,
         );
-        final Future<Album> albumFuture = client
-            .seasons(seriesId)
-            .catchError((Object _) => Album());
+        final seasonsFuture = seriesSeasons(seriesId).catchError(
+          (Object _) => const <SeasonInfo>[],
+        );
         final Future<List<Drama>> sameKindFuture = kind == '短剧'
             ? Future<List<Drama>>.value(const <Drama>[])
             : _discoverSameKind(client, kind);
         final Recommend recommend = await recommendFuture;
-        final Album album = await albumFuture;
+        final seasons = await seasonsFuture;
         final List<Drama> sameKind = await sameKindFuture;
         final _Recommendation recommendation = _recommendationFor(
           series: series,
@@ -355,15 +386,7 @@ class SdkCatalogRepository implements CatalogRepository {
         );
         return SeriesDetailData(
           drama: dramaFromSeries(series, kind: kind),
-          seasons: <SeasonInfo>[
-            for (final Season season in album.seasons)
-              SeasonInfo(
-                seriesId: season.seriesId,
-                title: season.title,
-                index: season.index,
-                episodeCount: season.episodeCount,
-              ),
-          ],
+          seasons: seasons,
           recommend: recommendation.items,
           recommendTitle: recommendation.title,
           isMultiSeason: series.isMultiSeason,
@@ -552,7 +575,7 @@ class SdkRankRepository implements RankRepository {
 ///
 /// 缓存只在两种情况下让路：服务端给了 [PlaybackBundle.expiresAt] 且已到期，
 /// 或调用方开流失败后显式调用 [invalidate]。未给出失效时间的地址按长期有效处理。
-class SdkPlaybackRepository implements PlaybackRepository {
+class SdkPlaybackRepository extends PlaybackRepository {
   SdkPlaybackRepository({
     OpenhongguoService? service,
     DateTime Function()? now,
@@ -569,6 +592,8 @@ class SdkPlaybackRepository implements PlaybackRepository {
 
   /// 进行中的解析：并发请求同一集只发一次。
   final Map<String, Future<PlaybackBundle>> _inFlight =
+      <String, Future<PlaybackBundle>>{};
+  final Map<String, Future<PlaybackBundle>> _foreground =
       <String, Future<PlaybackBundle>>{};
 
   /// 到期前多久就视为过期：开流本身要花时间，卡着到期点取出的地址拉不动。
@@ -700,6 +725,7 @@ class SdkPlaybackRepository implements PlaybackRepository {
     _cache.remove(episodeId);
     // 该集若还在解析中，让后续请求另起一次；旧请求不再拥有回写权限。
     _inFlight.remove(episodeId);
+    _foreground.remove(episodeId);
   }
 
   @override
@@ -715,13 +741,48 @@ class SdkPlaybackRepository implements PlaybackRepository {
     late final Future<PlaybackBundle> request;
     request = _dedupe(_inFlight, episodeId, () async {
       final PlaybackBundle bundle = await _resolveWithRetry(episodeId);
-      if (bundle.streams.isNotEmpty && identical(_inFlight[episodeId], request)) {
-        if (_cache.length >= _cacheLimit) {
-          _cache.remove(_cache.keys.first);
-        }
-        _cache[episodeId] = bundle;
+      if (bundle.hasPlayableStream && identical(_inFlight[episodeId], request)) {
+        _rememberPlayback(episodeId, bundle);
       }
       return bundle;
+    });
+    return request;
+  }
+
+  void _rememberPlayback(String episodeId, PlaybackBundle bundle) {
+    _cache.remove(episodeId);
+    if (_cache.length >= _cacheLimit) _cache.remove(_cache.keys.first);
+    _cache[episodeId] = bundle;
+  }
+
+  @override
+  Future<PlaybackBundle> resolveForPlayback(String episodeId) {
+    late final Future<PlaybackBundle> request;
+    bool isCurrent() => identical(_foreground[episodeId], request);
+    request = _dedupe(_foreground, episodeId, () async {
+      final initial = await resolve(episodeId);
+      if (!initial.allUndecodable || !isCurrent()) return initial;
+
+      // 不可解码的结果未入缓存，这次会重新请求当前设备的播放接口。
+      final refreshed = await resolve(episodeId);
+      if (!refreshed.allUndecodable || !isCurrent()) return refreshed;
+
+      try {
+        final recovered = await _service.tryWithFreshDevice((client) async {
+          final bundle = bundleFrom(await client.resolvePlayback(episodeId));
+          return bundle.hasPlayableStream && _isUsable(bundle) && isCurrent()
+              ? bundle
+              : null;
+        });
+        if (recovered != null && isCurrent()) {
+          _rememberPlayback(episodeId, recovered);
+          _logResolve('fresh device recovered episode=$episodeId');
+          return recovered;
+        }
+      } catch (error) {
+        _logResolve('fresh device failed episode=$episodeId code=${OpenhongguoService.translate(error).code}');
+      }
+      return refreshed;
     });
     return request;
   }
