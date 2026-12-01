@@ -1,4 +1,3 @@
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -200,7 +199,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             // 首页轮播：移动端保留；桌面版暂时隐藏（宽窗下横幅比例失衡，
             // 且当前没有运营位内容）。_HeroCarousel 代码保留，恢复时去掉条件即可。
-            if (!Platform.isWindows)
+            if (!isWindowsDesktop)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(horizontal, 8, horizontal, 0),
                 sliver: SliverToBoxAdapter(
@@ -621,7 +620,7 @@ class _HeroCarousel extends StatelessWidget {
           // 原比例，任何宽度都不会压到底部标题溢出。
           final double height = math.min(constraints.maxWidth / 1.30, 380);
           return SizedBox(
-            height: Platform.isWindows ? height : constraints.maxWidth / 1.30,
+            height: isWindowsDesktop ? height : constraints.maxWidth / 1.30,
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
