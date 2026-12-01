@@ -4,9 +4,10 @@
 
 ## 仓库定位（关键）
 
-`Sxuan-Coder/open-apex-drama` 是**唯一主仓**：代码、文档、tag、CI 与 Release 全部在这里完成。
+`xiamuceer-j/open-apex-drama` 是此 fork 的代码、tag、CI 与 Release 仓库。
+`Sxuan-Coder/open-apex-drama` 是上游，用于同步上游提交。
 
-- 应用内更新读取 `api.github.com/repos/Sxuan-Coder/open-apex-drama/releases/latest`
+- 应用内更新读取 `api.github.com/repos/xiamuceer-j/open-apex-drama/releases/latest`
   （见 `lib/services/update_service.dart`），**发版必须发在本仓 Release**。
 - 历史私有仓已归档，不再接收代码，也不要再往它发 Release——发错仓库用户收不到更新。
 
@@ -114,7 +115,7 @@ powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 手动发布（仅 CI 不可用时）：
 
 ```bash
-gh release create v<ver> -R Sxuan-Coder/open-apex-drama \
+gh release create v<ver> -R xiamuceer-j/open-apex-drama \
   --title "ApexDrama v<ver>" --notes-file <说明.md> --target master \
   "dist/ApexDrama-v<ver>-arm64-v8a.apk" \
   "dist/ApexDrama-v<ver>-armeabi-v7a.apk" \
@@ -123,7 +124,7 @@ gh release create v<ver> -R Sxuan-Coder/open-apex-drama \
   "dist/ApexDrama-<ver>_ios_unsigned.ipa"
 
 # 校验
-gh api repos/Sxuan-Coder/open-apex-drama/releases/latest --jq '.tag_name, .name'
+gh api repos/xiamuceer-j/open-apex-drama/releases/latest --jq '.tag_name, .name'
 ```
 
 ## 分支与 PR 门禁
@@ -148,7 +149,7 @@ gh api repos/Sxuan-Coder/open-apex-drama/releases/latest --jq '.tag_name, .name'
   - 本地：`android/key.properties`（已 gitignore）指向该文件
   - CI：Secrets `ANDROID_KEYSTORE_BASE64` / `ANDROID_KEYSTORE_PASSWORD` /
     `ANDROID_KEY_ALIAS` / `ANDROID_KEY_PASSWORD`，release.yml 构建前还原；
-    缺 secret 时 Android job 直接报错退出，**不允许**回退临时签名
+    四项均未配置时跳过 Android，部分配置时发版预检报错，**不允许**回退临时签名
   - `android/key.properties` 的 keystore 路径若含非 ASCII 字符：Gradle 必须用
     `InputStreamReader(FileInputStream(file), Charsets.UTF_8)` 读取。
     Java `Properties.load(InputStream)` 默认按 ISO-8859-1 解码，会读出乱码。
@@ -174,12 +175,11 @@ gh api repos/Sxuan-Coder/open-apex-drama/releases/latest --jq '.tag_name, .name'
 
 流程：
 
-1. `android`（ubuntu）：从 tag 解析 `x.y.z`，按 `major*100+minor*10+patch` 回填
-   `pubspec.yaml` 版本 → `flutter build apk --release --split-per-abi`
-2. `windows`（windows-latest）：同样回填版本 → `choco install innosetup` →
-   `tool/package_windows.ps1` 出 zip + setup.exe
-3. `publish`（ubuntu）：下载两个 job 的产物 → 从 `updates.json` 取该版本 `notes`
-   写成 NOTES.md → `gh release create` 到本仓库，标题 `ApexDrama vx.y.z`
+1. `preflight` 校验 tag、更新说明与 Android 签名配置。
+2. `android`（ubuntu）在四项签名配置齐全时打包两个 ABI。`windows`（windows-latest）
+   构建便携包与安装器，`ios`（macos-15）构建未签名 IPA。
+3. `publish`（ubuntu）下载产物，从 `updates.json` 取该版本 `notes`，发布到本仓库。
+   标题为 `ApexDrama vx.y.z`。没有配置 Android 签名时发布 Windows 和 iOS 产物。
 
 **权限要求**：`publish` job 使用仓库默认 `GITHUB_TOKEN`，需 `contents: write`
 （已在 workflow 中声明）。不再需要跨仓 PAT。
@@ -196,7 +196,7 @@ gh api repos/Sxuan-Coder/open-apex-drama/releases/latest --jq '.tag_name, .name'
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 403 `Resource not accessible by integration` | job 缺少 `contents: write` | 检查 `publish.permissions` |
-| Android job 报缺少签名 Secrets | 4 个 `ANDROID_*` 未配置 | 在仓库 Settings → Secrets 补齐 4 项 |
+| Android job 跳过或签名预检失败 | 4 个 `ANDROID_*` 未配齐 | 在仓库 Settings → Secrets 补齐 4 项 |
 
 `publish` 失败不影响已构建产物，可本地兜底发布：
 
@@ -205,7 +205,7 @@ RUN=<run-id>
 gh run download $RUN -n android -D /tmp/rel
 gh run download $RUN -n windows -D /tmp/rel
 # 用 updates.json 的 notes 生成 NOTES.md 后：
-gh release create v<ver> -R Sxuan-Coder/open-apex-drama \
+gh release create v<ver> -R xiamuceer-j/open-apex-drama \
   --title "ApexDrama v<ver>" --notes-file NOTES.md --target master \
   /tmp/rel/ApexDrama-v<ver>-arm64-v8a.apk \
   /tmp/rel/ApexDrama-v<ver>-armeabi-v7a.apk \
@@ -216,7 +216,7 @@ gh release create v<ver> -R Sxuan-Coder/open-apex-drama \
 ## 发版踩坑（跨会话必看）
 
 1. **版本号只认 tag**：CI 会用 tag 覆写 `pubspec.yaml` 的 version，本地手改不会改变
-   Release 版本；tag 必须 `vx.y.z`（单数字 patch）。tag 推送后**不要移动/重打**，
+   Release 版本；tag 必须 `vx.y.z`（单数字 minor 与 patch）。tag 推送后**不要移动/重打**，
    需要修正就发新版本。
 2. **升级失败先看签名再看版本号**：`INSTALL_FAILED_UPDATE_INCOMPATIBLE` 几乎都是
    签名证书不一致（用上面的 `apksigner` 对比两个 APK 的 SHA-256）。versionCode

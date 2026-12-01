@@ -9,7 +9,7 @@ import 'update_manifest.dart';
 
 /// GitHub Release 检查更新。
 ///
-/// Release 仓库（公开）：Sxuan-Coder/open-apex-drama。
+/// 从本应用关联的公开仓库读取 GitHub Release。
 /// 仓库尚无 release 时 API 返回 404，视为无更新。
 class UpdateService {
   const UpdateService._();

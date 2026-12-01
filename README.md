@@ -4,9 +4,9 @@
 
 <a href="https://trendshift.io/repositories/367301?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-367301" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/367301/daily?language=Dart" alt="Sxuan-Coder%2Fopen-apex-drama | Trendshift" width="250" height="55"></a>
 
-[![Android](https://img.shields.io/badge/Android-下载_APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Sxuan-Coder/open-apex-drama/releases/latest)
-[![Windows](https://img.shields.io/badge/Windows-下载-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/Sxuan-Coder/open-apex-drama/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Sxuan-Coder/open-apex-drama/total?style=for-the-badge&color=FFD559)](https://github.com/Sxuan-Coder/open-apex-drama/releases/latest)
+[![GitHub Release](https://img.shields.io/github/v/release/xiamuceer-j/open-apex-drama?style=for-the-badge&logo=github)](https://github.com/xiamuceer-j/open-apex-drama/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-下载-0078D4?style=for-the-badge&logo=windows11&logoColor=white)](https://github.com/xiamuceer-j/open-apex-drama/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/xiamuceer-j/open-apex-drama/total?style=for-the-badge&color=FFD559)](https://github.com/xiamuceer-j/open-apex-drama/releases/latest)
 [![License](https://img.shields.io/badge/License-AGPL_v3-blue?style=for-the-badge)](https://www.gnu.org/licenses/agpl-3.0)
 [![官网](https://img.shields.io/badge/官网-apexdrama.sxapex.com-FF6B9D?style=for-the-badge&logo=googlechrome&logoColor=white)](https://apexdrama.sxapex.com)
 
@@ -141,7 +141,7 @@ flutter doctor
 ### 本地运行
 
 ```bash
-git clone https://github.com/Sxuan-Coder/open-apex-drama.git
+git clone https://github.com/xiamuceer-j/open-apex-drama.git
 cd open-apex-drama
 flutter pub get          # 拉取依赖（含 git 依赖的 SDK 与预编译原生库）
 flutter run              # 调试运行，有多个设备时会让你选

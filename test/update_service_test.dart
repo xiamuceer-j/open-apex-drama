@@ -50,14 +50,14 @@ void main() {
     expect(info.notes, '## 国内镜像兜底');
     expect(
       info.downloadUrl,
-      'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.5.1',
+      'https://github.com/xiamuceer-j/open-apex-drama/releases/tag/v1.5.1',
     );
     expect(info.sha256, isNull);
   });
 
   test('按 ABI 选包，Windows 优先安装器，并缓存官方摘要', () async {
     const String root =
-        'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/v1.6.1';
+        'https://github.com/xiamuceer-j/open-apex-drama/releases/download/v1.6.1';
     final String hash = List<String>.filled(64, 'a').join();
     int calls = 0;
     server.listen((HttpRequest request) async {
@@ -113,7 +113,7 @@ void main() {
       final UpdateInfo? info = await check(abi, useCache: true);
       expect(
         info?.downloadUrl,
-        'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.6.1',
+        'https://github.com/xiamuceer-j/open-apex-drama/releases/tag/v1.6.1',
       );
       expect(info?.sha256, isNull);
     }
@@ -159,13 +159,13 @@ void main() {
           <String, String>{
             'name': 'ApexDrama-v1.5.0-arm64-v8a.apk',
             'browser_download_url':
-                'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/'
+                'https://github.com/xiamuceer-j/open-apex-drama/releases/download/'
                 'v1.5.0/ApexDrama-v1.5.0-arm64-v8a.apk',
           },
           <String, String>{
             'name': 'ApexDrama-1.5.0-windows-x64-setup.exe',
             'browser_download_url':
-                'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/'
+                'https://github.com/xiamuceer-j/open-apex-drama/releases/download/'
                 'v1.5.0/ApexDrama-1.5.0-windows-x64-setup.exe',
           },
         ],
@@ -187,7 +187,7 @@ void main() {
     expect(info?.version, '1.5.0');
     expect(
       info?.downloadUrl,
-      'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.5.0',
+      'https://github.com/xiamuceer-j/open-apex-drama/releases/tag/v1.5.0',
     );
     expect(info?.sha256, isNull);
   });

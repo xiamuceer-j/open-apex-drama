@@ -1,4 +1,4 @@
-# 主仓推送 v*.*.* tag 后自动构建并发布。手动运行只上传 Actions 产物。
+# 当前仓库推送 v*.*.* tag 后自动构建并发布。手动运行只上传 Actions 产物。
 #
 # 约定详见根目录 AGENTS.md：
 #   - 代码、tag、构建与 Release 都在本仓库完成
@@ -69,12 +69,11 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          PUBLISH: ${{ github.repository == 'Sxuan-Coder/open-apex-drama' && github.event_name == 'push' }}
         run: |
           if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
             echo 'android=true' >> "$GITHUB_OUTPUT"
-          elif [[ "$PUBLISH" == 'true' ]]; then
-            echo '::error::缺少 Android 正式签名配置，请检查全部 4 项 ANDROID_* Secrets'
+          elif [[ -n "$KEYSTORE_B64" || -n "$KEYSTORE_PASSWORD" || -n "$KEY_ALIAS" || -n "$KEY_PASSWORD" ]]; then
+            echo '::error::Android 正式签名配置不完整，请检查全部 4 项 ANDROID_* Secrets'
             exit 1
           else
             echo 'android=false' >> "$GITHUB_OUTPUT"
@@ -230,7 +229,11 @@ jobs:
   publish:
     name: Publish release
     needs: [preflight, android, windows, ios]
-    if: github.repository == 'Sxuan-Coder/open-apex-drama' && github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.preflight.result == 'success' && needs.windows.result == 'success' &&
+      needs.ios.result == 'success' &&
+      (needs.android.result == 'success' || (needs.preflight.outputs.android == 'false' && needs.android.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -257,11 +260,14 @@ jobs:
           echo "--- NOTES.md ---"
           cat NOTES.md
 
-      # 固定追加，不依赖 updates.json 是否写了这一节：iOS 包未经真机验证，
-      # 必须在每次发版说明里显式标注，避免被当成可用的正式版本。
-      - name: Append the iOS disclaimer
+      - name: Append platform notes
+        env:
+          ANDROID_BUILT: ${{ needs.preflight.outputs.android }}
         run: |
           ver="${{ needs.preflight.outputs.name }}"
+          if [[ "$ANDROID_BUILT" != 'true' ]]; then
+            printf '\n## Android\n\n当前仓库尚未配置正式签名，本次没有 Android APK。\n' >> NOTES.md
+          fi
           {
             echo ""
             echo "## iOS（未测试）"
@@ -277,14 +283,16 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_BUILT: ${{ needs.preflight.outputs.android }}
         run: |
           ver="${{ needs.preflight.outputs.name }}"
-          gh release create "v$ver" \
-            --title "ApexDrama v$ver" \
-            --notes-file NOTES.md \
-            --verify-tag \
-            dist/ApexDrama-v$ver-arm64-v8a.apk \
-            dist/ApexDrama-v$ver-armeabi-v7a.apk \
-            dist/ApexDrama-$ver-windows-x64-setup.exe \
-            dist/ApexDrama-$ver-windows-x64.zip \
-            dist/ApexDrama-${ver}_ios_unsigned.ipa
+          assets=(
+            "dist/ApexDrama-$ver-windows-x64-setup.exe"
+            "dist/ApexDrama-$ver-windows-x64.zip"
+            "dist/ApexDrama-${ver}_ios_unsigned.ipa"
+          )
+          if [[ "$ANDROID_BUILT" == 'true' ]]; then
+            assets+=("dist/ApexDrama-v$ver-arm64-v8a.apk" "dist/ApexDrama-v$ver-armeabi-v7a.apk")
+          fi
+          gh release create "v$ver" --repo "$GITHUB_REPOSITORY" \
+            --title "ApexDrama v$ver" --notes-file NOTES.md --verify-tag "${assets[@]}"
