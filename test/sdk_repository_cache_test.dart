@@ -24,6 +24,7 @@ class _FakeClient implements OpenhongguoClient {
   final List<Future<Series> Function()> seriesSteps =
       <Future<Series> Function()>[];
   int seriesCalls = 0;
+  int recommendCalls = 0;
 
   int seasonsCalls = 0;
   final Set<String> seasonsIds = <String>{};
@@ -48,8 +49,10 @@ class _FakeClient implements OpenhongguoClient {
   }
 
   @override
-  Future<Recommend> seriesRecommend(String seriesId) async =>
-      const Recommend();
+  Future<Recommend> seriesRecommend(String seriesId) async {
+    recommendCalls++;
+    return const Recommend();
+  }
 
   @override
   Future<Album> seasons(String seriesId) async {
@@ -58,9 +61,10 @@ class _FakeClient implements OpenhongguoClient {
       throw OpenhongguoException(ErrorCode.transport, '网络抖动');
     }
     seasonsIds.add(seriesId);
-    return Album(seasonCount: seasonsCountForAll);
+    return Album(seasonCount: seasonsCountForAll, seasons: availableSeasons);
   }
 
+  List<Season> availableSeasons = const [];
   int seasonsCountForAll = 1;
 
   @override
@@ -114,9 +118,20 @@ class _FakeService implements OpenhongguoService {
   _FakeService(this._client);
 
   final _FakeClient _client;
+  _FakeClient? recoveryClient;
+  int recoveryCalls = 0;
 
   @override
   Future<OpenhongguoClient> client() async => _client;
+
+  @override
+  Future<T?> tryWithFreshDevice<T>(
+    Future<T?> Function(OpenhongguoClient client) verify,
+  ) async {
+    recoveryCalls++;
+    final candidate = recoveryClient;
+    return candidate == null ? null : await verify(candidate);
+  }
 
   @override
   Future<void> resetDevice() async {}
@@ -125,13 +140,13 @@ class _FakeService implements OpenhongguoService {
   Future<void> release() async {}
 }
 
-PlaybackResult _result(String url, {int expiresAt = 0}) {
+PlaybackResult _result(String url, {int expiresAt = 0, String codec = ''}) {
   return PlaybackResult(
     playback: Playback(
       episodeId: '',
       expiresAt: expiresAt,
       streams: <VideoStream>[
-        VideoStream(definition: '720p', url: url, height: 720),
+        VideoStream(definition: '720p', url: url, height: 720, codec: codec),
       ],
     ),
   );
@@ -152,12 +167,13 @@ const List<Duration> _noBackoff = <Duration>[];
 
 void main() {
   late _FakeClient client;
+  late _FakeService service;
   late DateTime now;
 
   /// 固定「当前时间」的仓库，退避设为零，测试不真实等待。
   SdkPlaybackRepository repo({List<Duration>? backoff}) {
     return SdkPlaybackRepository(
-      service: _FakeService(client),
+      service: service,
       now: () => now,
       resolveBackoff: backoff ?? _noBackoff,
     );
@@ -165,12 +181,66 @@ void main() {
 
   setUp(() {
     client = _FakeClient();
+    service = _FakeService(client);
     now = DateTime.fromMillisecondsSinceEpoch(1_700_000_000_000);
   });
 
   int nowSeconds() => now.millisecondsSinceEpoch ~/ 1000;
 
   group('播放解析缓存', () {
+    test('预取的全 bytevc2 结果不会进入播放地址缓存', () async {
+      client.resolveSteps.addAll([
+        () async => _result('unsupported', codec: 'bytevc2'),
+        () => _ok('playable'),
+      ]);
+      final r = repo();
+
+      expect((await r.resolve('ep35')).allUndecodable, isTrue);
+      expect((await r.resolve('ep35')).preferred?.url, 'playable');
+      expect(client.resolveCalls, 2);
+      expect(service.recoveryCalls, 0);
+    });
+
+    test('全 bytevc2 点播复查后只试一次新设备，并复用成功结果', () async {
+      client.resolveSteps.add(() async => _result('old', codec: 'bytevc2'));
+      final candidate = _FakeClient()..resolveSteps.add(() => _ok('new'));
+      service.recoveryClient = candidate;
+      final r = repo();
+
+      final results = await Future.wait([
+        r.resolveForPlayback('ep35'),
+        r.resolveForPlayback('ep35'),
+      ]);
+
+      expect(results.map((result) => result.preferred?.url), ['new', 'new']);
+      expect((await r.resolve('ep35')).preferred?.url, 'new');
+      expect(client.resolveIds, ['ep35', 'ep35']);
+      expect(candidate.resolveIds, ['ep35']);
+      expect(service.recoveryCalls, 1);
+    });
+
+    test('旧设备第二次拿到可播流时保留设备', () async {
+      client.resolveSteps.addAll([
+        () async => _result('old', codec: 'bytevc2'),
+        () => _ok('refreshed'),
+      ]);
+      final r = repo();
+
+      expect((await r.resolveForPlayback('ep35')).preferred?.url, 'refreshed');
+      expect(service.recoveryCalls, 0);
+    });
+
+    test('新设备仍只返回 bytevc2 时不会缓存失败结果', () async {
+      client.resolveSteps.add(() async => _result('old', codec: 'bytevc2'));
+      service.recoveryClient = _FakeClient()
+        ..resolveSteps.add(() async => _result('new', codec: 'bytevc2'));
+      final r = repo();
+
+      expect((await r.resolveForPlayback('ep35')).allUndecodable, isTrue);
+      expect((await r.resolve('ep35')).allUndecodable, isTrue);
+      expect(client.resolveCalls, 3);
+      expect(service.recoveryCalls, 1);
+    });
     test('容量用尽时淘汰最久未使用的播放地址', () async {
       client.resolveSteps.add(() => _ok('a'));
       final SdkPlaybackRepository r = repo();
@@ -523,6 +593,33 @@ void main() {
   });
 
   group('详情缓存', () {
+    test('选集只请求季列表，详情复用结果', () async {
+      client.seriesSteps.add(
+        () async => const Series(id: 's1', isMultiSeason: true),
+      );
+      client.availableSeasons = const [
+        Season(seriesId: 's1', index: 1),
+        Season(seriesId: 's2', index: 2),
+      ];
+      final r = SdkCatalogRepository(service: _FakeService(client));
+
+      final lists = await Future.wait([
+        r.seriesSeasons('s1'),
+        r.seriesSeasons('s1'),
+      ]);
+      expect(lists.map((list) => list.map((season) => season.seriesId)), [
+        ['s1', 's2'],
+        ['s1', 's2'],
+      ]);
+      expect(client.seriesCalls, 0);
+      expect(client.recommendCalls, 0);
+      expect(client.seasonsCalls, 1);
+
+      final detail = await r.seriesDetail('s1');
+      expect(detail.seasons.map((season) => season.seriesId), ['s1', 's2']);
+      expect(client.seasonsCalls, 1);
+    });
+
     test('并发请求同一部剧只发一次详情请求', () async {
       final Completer<void> gate = Completer<void>();
       client.seriesSteps.add(() async {

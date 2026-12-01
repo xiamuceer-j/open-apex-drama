@@ -1501,7 +1501,7 @@ void main() {
 }
 
 /// 详情页折叠测试用：固定返回 30 集，避免 mock 数据只有 3 集。
-class _ThirtyEpisodePlaybackRepository implements PlaybackRepository {
+class _ThirtyEpisodePlaybackRepository extends PlaybackRepository {
   @override
   Future<List<EpisodeInfo>> episodes(String seriesId) async {
     return List<EpisodeInfo>.generate(

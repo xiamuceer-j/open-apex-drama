@@ -43,6 +43,24 @@ class WindowsEpisodePreloader {
   });
   final PlayerBundle Function() createPlayer;
   final DateTime Function() now;
+
+  static const starvationDelay = Duration(milliseconds: 500);
+
+  static bool withinPreloadWindow(PlayerState state, double rate) {
+    if (state.buffering || state.duration <= Duration.zero || rate <= 0) {
+      return false;
+    }
+    final remaining = state.duration - state.position;
+    return remaining >= Duration.zero &&
+        remaining.inMilliseconds / rate <= 20000;
+  }
+
+  static bool isStarved(PlayerState state) =>
+      state.playing &&
+      !state.completed &&
+      state.buffering &&
+      state.buffer - state.position < starvationDelay;
+
   _PreloadSlot? _slot;
   Object? _requested;
   int _generation = 0;
@@ -76,24 +94,24 @@ class WindowsEpisodePreloader {
       owned.buffer = player.stream.buffer.listen((_) => owned.checkReady());
       await player.setVolume(0);
       if (!current()) return;
-      final properties = <String, String>{
-        'user-agent': kCdnUserAgent,
-        'demuxer-lavf-o': target.bundle.hasKey
-            ? 'decryption_key=${target.bundle.contentKeyHex}'
-            : '',
-        'cache': 'yes',
-        'cache-on-disk': 'no',
-        'cache-secs': '8',
-        'demuxer-readahead-secs': '8',
-        'demuxer-max-bytes': '${32 * 1024 * 1024}',
-        'demuxer-max-back-bytes': '0',
-      };
-      for (final entry in properties.entries) {
-        await (player.platform as dynamic).setProperty(entry.key, entry.value);
-        if (!current()) return;
+      if (!await openPlaybackStream(
+        player,
+        target.bundle,
+        target.stream,
+        play: false,
+        isCurrent: current,
+        clearKey: true,
+        properties: const {
+          'cache': 'yes',
+          'cache-on-disk': 'no',
+          'cache-secs': '8',
+          'demuxer-readahead-secs': '8',
+          'demuxer-max-bytes': '${32 * 1024 * 1024}',
+          'demuxer-max-back-bytes': '0',
+        },
+      )) {
+        return;
       }
-      await player.open(Media(target.stream.url), play: false);
-      if (!current()) return;
       owned.opened = true;
       final controller = owned.output.controller;
       final ready =

@@ -49,6 +49,12 @@ abstract class CatalogRepository {
   /// 详情页聚合：完整剧集数据 + 多季 + 相关推荐。
   Future<SeriesDetailData> seriesDetail(String seriesId);
 
+  /// 播放器选集所需的季列表。
+  Future<List<SeasonInfo>> seriesSeasons(String seriesId) async {
+    final detail = await seriesDetail(seriesId);
+    return detail.isMultiSeason ? detail.seasons : const <SeasonInfo>[];
+  }
+
   /// 上新日历（[date] 为 YYYYMMDD，空取今日）。
   Future<List<Drama>> newReleases({String? date});
 }
@@ -68,9 +74,12 @@ abstract class PlaybackRepository {
   /// 匿名设备基本只能解析一次，结果按 episodeId 缓存复用。
   Future<PlaybackBundle> resolve(String episodeId);
 
+  /// 前台点播时可以恢复无法解码的流。后台预加载仍使用 [resolve]。
+  Future<PlaybackBundle> resolveForPlayback(String episodeId) =>
+      resolve(episodeId);
+
   /// 作废某一集的解析缓存（地址开流失败时调用），下次 [resolve] 重新取址。
-  /// 不影响其他分集的缓存。全档位 bytevc2 等无法解码时，重解析也有机会
-  /// 换到可解码流（服务端按解析时机切换编码，issue #8）。
+  /// 不影响其他分集的缓存。
   void invalidate(String episodeId);
 
   /// 一集的弹幕，按出现时间排序。分页在仓库层翻完；
