@@ -58,13 +58,15 @@ final Provider<RankRepository> rankRepositoryProvider =
 });
 
 /// 榜单页（按 contentId/boardId 缓存不同 Tab）。
-final rankPageProvider = FutureProvider.family<RankPage, List<String>>(
-  (Ref ref, List<String> ids) {
-    return ref
-        .watch(rankRepositoryProvider)
-        .rankPage(contentId: ids[0], boardId: ids[1]);
-  },
-);
+final rankPageProvider =
+    FutureProvider.family<RankPage, ({String contentId, String boardId})>((
+      Ref ref,
+      ({String contentId, String boardId}) ids,
+    ) {
+      return ref
+          .watch(rankRepositoryProvider)
+          .rankPage(contentId: ids.contentId, boardId: ids.boardId);
+    });
 
 /// 搜索首页（热搜 + 猜你想搜）。
 final searchHomeProvider = FutureProvider<SearchHome>((Ref ref) {
@@ -72,16 +74,17 @@ final searchHomeProvider = FutureProvider<SearchHome>((Ref ref) {
 });
 
 /// 搜索联想词（输入变化时 debounce 后调用）。
-final suggestProvider =
-    FutureProvider.family<List<String>, String>((Ref ref, String prefix) {
-  return ref.watch(catalogRepositoryProvider).suggest(prefix);
-});
+final suggestProvider = FutureProvider.autoDispose.family<List<String>, String>(
+  (Ref ref, String prefix) {
+    return ref.watch(catalogRepositoryProvider).suggest(prefix);
+  },
+);
 
 /// 搜索结果。
-final searchResultProvider =
-    FutureProvider.family<SearchPage, String>((Ref ref, String query) {
-  return ref.watch(catalogRepositoryProvider).searchPage(query);
-});
+final searchResultProvider = FutureProvider.autoDispose
+    .family<SearchPage, String>((Ref ref, String query) {
+      return ref.watch(catalogRepositoryProvider).searchPage(query);
+    });
 
 /// 分类筛选面板。
 final filterPanelProvider = FutureProvider<List<FilterGroupData>>((Ref ref) {
@@ -107,13 +110,14 @@ Map<String, List<String>> filterSelectionsFromKey(String selectionsKey) {
 
 /// 分类筛选结果（ selections 的 key 按字典序拼接作为缓存键 ）：只含第一页，
 /// 下一页由 CategoryScreen 持 cursor 追加加载。
-final filterResultProvider = FutureProvider.family<DramaPage, String>(
-  (Ref ref, String selectionsKey) {
-    return ref
-        .watch(catalogRepositoryProvider)
-        .filter(selections: filterSelectionsFromKey(selectionsKey));
-  },
-);
+final filterResultProvider = FutureProvider.autoDispose
+    .family<DramaPage, String>((Ref ref, String selectionsKey) {
+      // 清空筛选会回到同一个全量列表，只保留这个固定键。
+      if (selectionsKey.isEmpty) ref.keepAlive();
+      return ref
+          .watch(catalogRepositoryProvider)
+          .filter(selections: filterSelectionsFromKey(selectionsKey));
+    });
 
 /// 某部短剧的分集列表（mock id 由 mock 仓库处理，真实 id 走 SDK）。
 final episodesProvider =
@@ -188,28 +192,26 @@ class HomeFeed {
   final String fallbackReason;
 }
 
-final homeFeedProvider = FutureProvider.family<HomeFeed, HomeFeedKey>((
-  Ref ref,
-  HomeFeedKey key,
-) async {
-  final CatalogRepository repo = ref.watch(catalogRepositoryProvider);
-  if (repo is MockCatalogRepository) {
-    return _toFeed(
-      await repo.discoverFeed(key.channelLabel, cursor: key.cursor),
-    );
-  }
-  try {
-    final DramaPage page = await repo.discoverFeed(
-      key.channelLabel,
-      cursor: key.cursor,
-    );
-    return _toFeed(page);
-  } on ApiException catch (error) {
-    return _failedFeed(error.userMessage);
-  } on UnsupportedError {
-    return _failedFeed('该频道暂未接入真实数据');
-  }
-});
+final homeFeedProvider = FutureProvider.autoDispose
+    .family<HomeFeed, HomeFeedKey>((Ref ref, HomeFeedKey key) async {
+      final CatalogRepository repo = ref.watch(catalogRepositoryProvider);
+      if (repo is MockCatalogRepository) {
+        return _toFeed(
+          await repo.discoverFeed(key.channelLabel, cursor: key.cursor),
+        );
+      }
+      try {
+        final DramaPage page = await repo.discoverFeed(
+          key.channelLabel,
+          cursor: key.cursor,
+        );
+        return _toFeed(page);
+      } on ApiException catch (error) {
+        return _failedFeed(error.userMessage);
+      } on UnsupportedError {
+        return _failedFeed('该频道暂未接入真实数据');
+      }
+    });
 
 HomeFeed _toFeed(DramaPage page) =>
     HomeFeed(items: page.items, cursor: page.cursor, hasMore: page.hasMore);

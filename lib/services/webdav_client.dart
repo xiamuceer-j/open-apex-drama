@@ -128,6 +128,9 @@ class WebDavException implements Exception {
   String toString() => 'WebDavException($statusCode): $message';
 }
 
+/// [content] 为 null 表示文件不存在。只有强 ETag 才能用于 If-Match。
+typedef WebDavFile = ({String? content, String? etag});
+
 /// 最小 WebDAV 客户端：只做本功能需要的 GET / PUT / MKCOL / PROPFIND，
 /// 不引入额外依赖。使用基础认证（坚果云要求「应用密码」）。
 class WebDavClient {
@@ -152,36 +155,57 @@ class WebDavClient {
   ///
   /// 坚果云在「远程目录还不存在」时对 GET 返回 409（而不是 404），因此
   /// 409 同样视为「云端还没有同步文件」，由后续上传流程先 MKCOL 建目录。
-  Future<String?> download() async {
+  Future<String?> download() async => (await downloadFile()).content;
+
+  Future<WebDavFile> downloadFile() async {
     final http.Response response = await _send('GET', config.fileUri);
     if (response.statusCode == 404 || response.statusCode == 409) {
-      return null;
+      return (content: null, etag: null);
     }
     _ensureOk(response, action: '读取云端同步文件');
-    return utf8.decode(response.bodyBytes);
+    final String? etag = response.headers[HttpHeaders.etagHeader]?.trim();
+    return (
+      content: utf8.decode(response.bodyBytes),
+      etag:
+          etag != null &&
+              etag.length >= 2 &&
+              etag.startsWith('"') &&
+              etag.endsWith('"')
+          ? etag
+          : null,
+    );
   }
 
   /// 上传同步文件（覆盖写入）。
   ///
+  /// [basedOn] 指定 GET 读到的版本：首次创建只在文件仍不存在时成功，
+  /// 已有文件用强 ETag 比对。缺少强 ETag 的服务继续使用普通 PUT。
+  ///
   /// 不预先 MKCOL：坚果云对「已存在目录」的 MKCOL 会返回 400，预建目录会
   /// 把本来能成功的上传变成失败。先直接 PUT，只有服务端抱怨目录不存在
   /// （404/409）时才建目录并重试一次。
-  Future<void> upload(String content) async {
+  Future<void> upload(String content, {WebDavFile? basedOn}) async {
     final List<int> body = utf8.encode(content);
-    http.Response response = await _put(body);
+    final Map<String, String> conditions = <String, String>{
+      if (basedOn != null && basedOn.content == null)
+        HttpHeaders.ifNoneMatchHeader: '*',
+      if (basedOn?.etag case final String etag) HttpHeaders.ifMatchHeader: etag,
+    };
+    http.Response response = await _put(body, conditions);
     if (response.statusCode == 404 || response.statusCode == 409) {
       await ensureDirectory();
-      response = await _put(body);
+      response = await _put(body, conditions);
     }
     _ensureOk(response, action: '上传同步文件');
   }
 
-  Future<http.Response> _put(List<int> body) {
+  Future<http.Response> _put(List<int> body, Map<String, String> conditions) {
     return _send(
       'PUT',
       config.fileUri,
       body: body,
       contentType: 'application/json; charset=utf-8',
+      headers: conditions,
     );
   }
 
@@ -297,6 +321,11 @@ class WebDavClient {
         );
       case 403:
         throw const WebDavException('服务器拒绝访问，请检查账号权限或远程目录', statusCode: 403);
+      case HttpStatus.preconditionFailed:
+        throw const WebDavException(
+          '云端同步文件有其他设备正在更新，请稍后重试',
+          statusCode: HttpStatus.preconditionFailed,
+        );
       case 507:
         throw const WebDavException('云盘空间不足，无法上传同步文件', statusCode: 507);
       default:

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:apexduanju/data/local/watch_store.dart';
 import 'package:apexduanju/data/mock_data.dart';
 import 'package:apexduanju/data/repository/mock_repositories.dart';
 import 'package:apexduanju/data/repository/repositories.dart';
@@ -54,8 +55,9 @@ void main() {
   Future<void> pumpPlayer(
     WidgetTester tester, {
     PlaybackRepository? playback,
+    Size size = const Size(1280, 720),
   }) async {
-    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -82,6 +84,48 @@ void main() {
         .widget<AnimatedOpacity>(find.byKey(const Key('player-controls')))
         .opacity;
   }
+
+  testWidgets('Android resumes matching unfinished history', (tester) async {
+    final history = snapshotFromDrama(
+      mockHero,
+      episodeNumber: 1,
+      progressSeconds: 37,
+      durationSeconds: 120,
+    );
+    SharedPreferences.setMockInitialValues({
+      WatchStore.historyKey: WatchStore.encodeEntries([history]),
+    });
+
+    await pumpPlayer(tester, size: const Size(400, 800));
+
+    expect(created.single.state.position, const Duration(seconds: 37));
+    expect(created.single.state.playing, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    'Android does not resume a fallback episode at the old position',
+    (tester) async {
+      final history = snapshotFromDrama(
+        mockHero,
+        episodeNumber: 1,
+        progressSeconds: 37,
+        durationSeconds: 120,
+      );
+      SharedPreferences.setMockInitialValues({
+        WatchStore.historyKey: WatchStore.encodeEntries([history]),
+      });
+
+      await pumpPlayer(
+        tester,
+        size: const Size(400, 800),
+        playback: _MissingFirstEpisodeRepository(),
+      );
+
+      expect(created.single.state.position, Duration.zero);
+      expect(created.single.state.playing, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets('片尾自动连播不唤出控制层，也不闪加载圈', (WidgetTester tester) async {
     await pumpPlayer(tester);
@@ -262,6 +306,12 @@ class _HangingPlaybackRepository extends MockPlaybackRepository {
     }
     return Completer<List<EpisodeInfo>>().future;
   }
+}
+
+class _MissingFirstEpisodeRepository extends MockPlaybackRepository {
+  @override
+  Future<List<EpisodeInfo>> episodes(String seriesId) async =>
+      (await super.episodes(seriesId)).skip(1).toList();
 }
 
 /// 记录被解析的分集 id，用来验证预取确实发生在桌面端。

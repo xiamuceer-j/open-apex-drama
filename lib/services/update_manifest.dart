@@ -1,3 +1,5 @@
+import 'dart:ffi';
+
 /// `updates.json` 国内兜底清单。
 ///
 /// GitHub API 在国内可能不可达或触发限流，此时改读仓库里的
@@ -84,6 +86,19 @@ class UpdateManifest {
         : 'ApexDrama-v$version-arm64-v8a.apk';
     return 'https://github.com/$owner/$repo/releases/download/v$version/$file';
   }
+
+  /// 已发布的资产名，按当前进程 ABI 匹配并将 Windows 安装器排在最前。
+  static List<String> assetNamesFor(String version, Abi target) =>
+      switch (target) {
+        Abi.windowsX64 => <String>[
+          'ApexDrama-$version-windows-x64-setup.exe',
+          'ApexDrama-$version-windows-x64.msix',
+          'ApexDrama-$version-windows-x64.zip',
+        ],
+        Abi.androidArm64 => <String>['ApexDrama-v$version-arm64-v8a.apk'],
+        Abi.androidArm => <String>['ApexDrama-v$version-armeabi-v7a.apk'],
+        _ => const <String>[],
+      };
 
   /// 语义化版本比较：逐段数字比较，段数不足补 0。
   /// 1.10 > 1.9；1.0.1 > 1.0；非法字符按 0 处理。

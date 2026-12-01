@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state/project_info.dart';
+import 'update_manifest.dart';
 import 'update_mirrors.dart';
 
 /// 启动后台测速三个下载镜像，按「拿到 512KB 探针数据的总耗时」排序。
@@ -48,7 +50,11 @@ class UpdateMirrorProbe {
     required bool force,
   }) async {
     final String version = currentVersion.trim();
-    if (version.isEmpty) {
+    final String? file = UpdateManifest.assetNamesFor(
+      version,
+      Abi.current(),
+    ).firstOrNull;
+    if (version.isEmpty || file == null) {
       return;
     }
     try {
@@ -56,16 +62,15 @@ class UpdateMirrorProbe {
       if (!force && _isFresh(prefs)) {
         return;
       }
-      final String assetUrl = _assetUrl(version);
+      final String assetUrl =
+          '$projectRepoUrl/releases/download/v$version/$file';
       // 串行测速：并发会互相抢带宽，测出来的“最快”会随启动顺序波动，
       // 不能代表单独下载时的真实速度。
       final List<MirrorProbeResult> results = <MirrorProbeResult>[];
       for (final String id in UpdateMirrors.probeOrder) {
         final String? url = UpdateMirrors.url(id, assetUrl);
         results.add(
-          url == null
-              ? MirrorProbeResult.failed(id)
-              : await _probe(id, url),
+          url == null ? MirrorProbeResult.failed(id) : await _probe(id, url),
         );
       }
       // 全部失败（例如启动时没网）：保留旧缓存/默认顺序，下次再试。
@@ -145,14 +150,6 @@ class UpdateMirrorProbe {
     }
     final int elapsed = DateTime.now().millisecondsSinceEpoch - probedAt;
     return elapsed >= 0 && elapsed < _cacheWindow.inMilliseconds;
-  }
-
-  static String _assetUrl(String version) {
-    final String file = Platform.isWindows
-        ? 'ApexDrama-$version-windows-x64-setup.exe'
-        : 'ApexDrama-v$version-arm64-v8a.apk';
-    return 'https://github.com/$projectRepoOwner/$projectRepoName/'
-        'releases/download/v$version/$file';
   }
 
   static Future<MirrorProbeResult> _probe(String id, String url) async {

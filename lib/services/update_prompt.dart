@@ -83,13 +83,14 @@ class UpdatePrompt {
             },
             child: const Text('网页下载'),
           ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _downloadInApp(context, update!, snack);
-            },
-            child: const Text('直连下载'),
-          ),
+          if (update.sha256 case final String digest)
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _downloadInApp(context, update!, digest, snack);
+              },
+              child: const Text('直连下载'),
+            ),
         ],
       ),
     );
@@ -100,6 +101,7 @@ class UpdatePrompt {
   static Future<void> _downloadInApp(
     BuildContext context,
     UpdateInfo update,
+    String digest,
     void Function(String message) snack,
   ) async {
     final ValueNotifier<double> progress = ValueNotifier<double>(0);
@@ -113,7 +115,9 @@ class UpdatePrompt {
             LinearProgressIndicator(value: value < 0 ? null : value),
             const SizedBox(height: 12),
             Text(
-              value < 0 ? '连接中…（服务端未返回大小）' : '${(value * 100).toStringAsFixed(0)}%',
+              value < 0
+                  ? '连接中…（服务端未返回大小）'
+                  : '${(value * 100).toStringAsFixed(0)}%',
               style: const TextStyle(fontSize: 12),
             ),
           ],
@@ -131,6 +135,7 @@ class UpdatePrompt {
 
     final String? path = await UpdateDownloader.download(
       update.downloadUrl,
+      sha256: digest,
       onProgress: (double value) => progress.value = value,
     );
     if (!context.mounted) {
@@ -151,9 +156,7 @@ class UpdatePrompt {
     if (Platform.isAndroid && !await ApkInstaller.canInstall()) {
       final bool opened = await ApkInstaller.openSettings();
       snack(
-        opened
-            ? '请先允许「安装未知应用」，返回后再次点击更新即可安装已下载的包'
-            : '请到系统设置中允许本应用安装未知应用后重试',
+        opened ? '请先允许「安装未知应用」，返回后再次点击更新即可安装已下载的包' : '请到系统设置中允许本应用安装未知应用后重试',
       );
       return;
     }

@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:apexduanju/services/update_downloader.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   late Directory tempDir;
   late HttpServer server;
   late String assetUrl;
+  final String packageHash = _sha256('fake-apk-content');
 
   setUp(() async {
     tempDir = await Directory.systemTemp.createTemp('update_downloader_');
@@ -33,6 +36,7 @@ void main() {
   test('下载完成后写正式文件，二次调用直接复用不再请求', () async {
     final String? first = await UpdateDownloader.download(
       assetUrl,
+      sha256: packageHash,
       directory: tempDir,
       urls: <String>[assetUrl],
     );
@@ -45,6 +49,25 @@ void main() {
     await server.close(force: true);
     final String? second = await UpdateDownloader.download(
       assetUrl,
+      sha256: packageHash,
+      directory: tempDir,
+      urls: <String>[assetUrl],
+    );
+    expect(second, first);
+    expect(File(second!).readAsStringSync(), 'fake-apk-content');
+  });
+
+  test('校验缓存文件，损坏后重新下载', () async {
+    final String? first = await UpdateDownloader.download(
+      assetUrl,
+      sha256: packageHash,
+      directory: tempDir,
+      urls: <String>[assetUrl],
+    );
+    File(first!).writeAsStringSync('invalid');
+    final String? second = await UpdateDownloader.download(
+      assetUrl,
+      sha256: packageHash,
       directory: tempDir,
       urls: <String>[assetUrl],
     );
@@ -56,6 +79,7 @@ void main() {
     final String badUrl = 'http://127.0.0.1:1/ApexDrama-v9.9.9-arm64-v8a.apk';
     final String? path = await UpdateDownloader.download(
       badUrl,
+      sha256: packageHash,
       directory: tempDir,
       urls: <String>[badUrl],
     );
@@ -92,6 +116,7 @@ void main() {
 
     final String? path = await UpdateDownloader.download(
       assetUrl,
+      sha256: _sha256('fast-mirror'),
       directory: tempDir,
       urls: <String>[
         'http://127.0.0.1:${slow.port}/pkg',
@@ -103,7 +128,9 @@ void main() {
     // 落选流清理完成后不残留任何 .part
     await Future<void>.delayed(const Duration(milliseconds: 600));
     expect(
-      tempDir.listSync().where((FileSystemEntity e) => e.path.endsWith('.part')),
+      tempDir.listSync().where(
+        (FileSystemEntity e) => e.path.endsWith('.part'),
+      ),
       isEmpty,
     );
   });
@@ -111,14 +138,76 @@ void main() {
   test('多路全部失败返回 null 且不留文件', () async {
     final String? path = await UpdateDownloader.download(
       assetUrl,
+      sha256: packageHash,
       directory: tempDir,
-      urls: <String>[
-        'http://127.0.0.1:1/a.apk',
-        'http://127.0.0.1:1/b.apk',
-      ],
+      urls: <String>['http://127.0.0.1:1/a.apk', 'http://127.0.0.1:1/b.apk'],
     );
     expect(path, isNull);
     expect(tempDir.listSync(), isEmpty);
+  });
+
+  test('损坏镜像先完成时继续等待通过校验的候选', () async {
+    final HttpServer mirror = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => mirror.close(force: true));
+    mirror.listen((HttpRequest request) async {
+      if (request.uri.path == '/valid') {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        request.response.write('valid');
+      } else {
+        request.response.write('invalid');
+      }
+      await request.response.close();
+    });
+    final String root = 'http://127.0.0.1:${mirror.port}';
+    final String? path = await UpdateDownloader.download(
+      assetUrl,
+      sha256: _sha256('valid'),
+      directory: tempDir,
+      urls: <String>['$root/invalid', '$root/valid'],
+    );
+    expect(File(path!).readAsStringSync(), 'valid');
+  });
+
+  test('持续收到数据时重置空闲计时器，停滞时丢弃临时文件', () async {
+    final HttpServer mirror = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => mirror.close(force: true));
+    final Completer<void> stalled = Completer<void>();
+    mirror.listen((HttpRequest request) async {
+      final HttpResponse response = request.response..bufferOutput = false;
+      if (request.uri.path == '/stalled') {
+        response.write('1');
+        await response.flush();
+        await stalled.future;
+      } else {
+        for (final String chunk in <String>['1', '2', '3', '4']) {
+          response.write(chunk);
+          await response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 65));
+        }
+      }
+      await response.close();
+    });
+    addTearDown(stalled.complete);
+    final String root = 'http://127.0.0.1:${mirror.port}';
+    Future<String?> download(String path, String content) =>
+        UpdateDownloader.download(
+          '$root/$path.exe',
+          sha256: _sha256(content),
+          directory: tempDir,
+          urls: <String>['$root/$path'],
+          idleTimeout: const Duration(milliseconds: 200),
+        );
+
+    final String? valid = await download('alive', '1234');
+    expect(File(valid!).readAsStringSync(), '1234');
+    expect(await download('stalled', '1'), isNull);
+    expect(tempDir.listSync().map((entry) => entry.path), <String>[valid]);
   });
 
   group('candidateUrls', () {
@@ -157,3 +246,6 @@ void main() {
     });
   });
 }
+
+String _sha256(String content) =>
+    sha256.convert(utf8.encode(content)).toString();

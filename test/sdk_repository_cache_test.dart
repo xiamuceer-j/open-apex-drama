@@ -171,6 +171,21 @@ void main() {
   int nowSeconds() => now.millisecondsSinceEpoch ~/ 1000;
 
   group('播放解析缓存', () {
+    test('容量用尽时淘汰最久未使用的播放地址', () async {
+      client.resolveSteps.add(() => _ok('a'));
+      final SdkPlaybackRepository r = repo();
+      for (int i = 0; i < 128; i++) {
+        await r.resolve('ep$i');
+      }
+      await r.resolve('ep0');
+      await r.resolve('ep128');
+      await r.resolve('ep0');
+      expect(client.resolveCalls, 129);
+
+      await r.resolve('ep1');
+      expect(client.resolveCalls, 130);
+    });
+
     test('同一集重复解析只请求一次', () async {
       client.resolveSteps.add(() => _ok('a'));
       final SdkPlaybackRepository r = repo();

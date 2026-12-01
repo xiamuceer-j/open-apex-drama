@@ -1,4 +1,4 @@
-# 推送 v*.*.* tag 后自动构建并发布到本仓库 Release。
+# 主仓推送 v*.*.* tag 后自动构建并发布。手动运行只上传 Actions 产物。
 #
 # 约定详见根目录 AGENTS.md：
 #   - 代码、tag、构建与 Release 都在本仓库完成
@@ -25,8 +25,66 @@ env:
   FLUTTER_VERSION: '3.47.9'
 
 jobs:
+  preflight:
+    name: Validate version, notes and signing configuration
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      code: ${{ steps.version.outputs.code }}
+      android: ${{ steps.signing.outputs.android }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if (-not $env:GITHUB_REF_NAME.StartsWith('v')) {
+              throw 'Release tags must begin with v'
+            }
+            $version = ./tool/bump_version.ps1 -Check -Version $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $version = ./tool/bump_version.ps1 -Check
+          }
+          $name, $code = $version.Split('+')
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "code=$code" >> $env:GITHUB_OUTPUT
+
+      - name: Validate release notes
+        run: |
+          python3 - '${{ steps.version.outputs.name }}' <<'PY'
+          import json, sys
+          version = sys.argv[1]
+          with open('updates.json', encoding='utf-8') as file:
+              entry = json.load(file).get(version)
+          if not isinstance(entry, dict) or not isinstance(entry.get('notes'), str) or not entry['notes'].strip():
+              sys.exit(f'updates.json 缺少 {version} 的更新说明')
+          PY
+
+      - name: Check Android release signing
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PUBLISH: ${{ github.repository == 'Sxuan-Coder/open-apex-drama' && github.event_name == 'push' }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            echo 'android=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$PUBLISH" == 'true' ]]; then
+            echo '::error::缺少 Android 正式签名配置，请检查全部 4 项 ANDROID_* Secrets'
+            exit 1
+          else
+            echo 'android=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::缺少 Android 正式签名配置，跳过 Android APK 构建'
+          fi
+
   android:
     name: Build Android APKs
+    needs: preflight
+    if: needs.preflight.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,11 +96,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
-            echo "::error::缺少 Android 签名 Secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS），拒绝用临时签名发版"
-            exit 1
-          fi
-          echo "$KEYSTORE_B64" | base64 -d > android/apex-release.jks
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/apex-release.jks
           {
             echo "storeFile=$GITHUB_WORKSPACE/android/apex-release.jks"
             echo "storePassword=$KEYSTORE_PASSWORD"
@@ -51,24 +105,9 @@ jobs:
           } > android/key.properties
           echo "keystore restored"
 
-      - name: Resolve version from tag
-        id: v
+      - name: Set build version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::tag 必须是 vx.y.z 形式，当前为 ${GITHUB_REF_NAME}"
-            exit 1
-          fi
-          IFS=. read -r major minor patch <<< "$tag"
-          name="$tag"
-          code=$((major * 100 + minor * 10 + patch))
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "版本 $name，构建号 $code"
-
-      - name: Sync pubspec version with tag
-        run: |
-          sed -i -E "s/^version: .*/version: ${{ steps.v.outputs.name }}+${{ steps.v.outputs.code }}/" pubspec.yaml
+          sed -i -E "s/^version: .*/version: ${{ needs.preflight.outputs.name }}+${{ needs.preflight.outputs.code }}/" pubspec.yaml
           grep -n '^version:' pubspec.yaml
 
       - uses: actions/setup-java@v4
@@ -91,7 +130,7 @@ jobs:
       - name: Stage artifacts
         run: |
           mkdir -p out
-          ver="${{ steps.v.outputs.name }}"
+          ver="${{ needs.preflight.outputs.name }}"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "out/ApexDrama-v${ver}-arm64-v8a.apk"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "out/ApexDrama-v${ver}-armeabi-v7a.apk"
           ls -la out
@@ -104,30 +143,14 @@ jobs:
 
   windows:
     name: Build Windows package
+    needs: preflight
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve version from tag
-        id: v
+      - name: Set build version
         shell: pwsh
-        run: |
-          $tag = $env:GITHUB_REF_NAME -replace '^v', ''
-          if ($tag -notmatch '^\d+\.\d+\.\d+$') {
-            throw "tag 必须是 vx.y.z 形式，当前为 $($env:GITHUB_REF_NAME)"
-          }
-          $parts = $tag.Split('.')
-          $code = [int]$parts[0] * 100 + [int]$parts[1] * 10 + [int]$parts[2]
-          "name=$tag" >> $env:GITHUB_OUTPUT
-          "code=$code" >> $env:GITHUB_OUTPUT
-
-      - name: Sync pubspec version with tag
-        shell: pwsh
-        run: |
-          $version = "${{ steps.v.outputs.name }}+${{ steps.v.outputs.code }}"
-          $content = [System.IO.File]::ReadAllText("pubspec.yaml", [System.Text.Encoding]::UTF8)
-          $updated = [regex]::Replace($content, '(?m)^version:.*', "version: $version")
-          [System.IO.File]::WriteAllText("pubspec.yaml", $updated, (New-Object System.Text.UTF8Encoding($false)))
+        run: ./tool/bump_version.ps1 -Version '${{ needs.preflight.outputs.name }}'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -143,7 +166,13 @@ jobs:
 
       - name: Build and package
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File tool/package_windows.ps1
+        run: |
+          powershell -ExecutionPolicy Bypass -File tool/package_windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $base = 'dist/ApexDrama-${{ needs.preflight.outputs.name }}-windows-x64'
+          if (!(Test-Path "$base.zip") -or !(Test-Path "$base-setup.exe")) {
+            throw 'Windows packaging must produce both the ZIP and the installer'
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -158,25 +187,14 @@ jobs:
   # 发布说明里会明确标注「未经测试」。
   ios:
     name: Build unsigned iOS IPA
+    needs: preflight
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve version from tag
-        id: v
+      - name: Set build version
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::tag 必须是 vx.y.z 形式，当前为 ${GITHUB_REF_NAME}"
-            exit 1
-          fi
-          IFS=. read -r major minor patch <<< "$tag"
-          echo "name=$tag" >> "$GITHUB_OUTPUT"
-          echo "code=$((major * 100 + minor * 10 + patch))" >> "$GITHUB_OUTPUT"
-
-      - name: Sync pubspec version with tag
-        run: |
-          sed -i '' -E "s/^version: .*/version: ${{ steps.v.outputs.name }}+${{ steps.v.outputs.code }}/" pubspec.yaml
+          sed -i '' -E "s/^version: .*/version: ${{ needs.preflight.outputs.name }}+${{ needs.preflight.outputs.code }}/" pubspec.yaml
           grep -n '^version:' pubspec.yaml
 
       - uses: subosito/flutter-action@v2
@@ -198,7 +216,7 @@ jobs:
           rm -rf Payload
           mkdir -p Payload
           cp -r Runner.app Payload/
-          ipa="ApexDrama-${{ steps.v.outputs.name }}_ios_unsigned.ipa"
+          ipa="ApexDrama-${{ needs.preflight.outputs.name }}_ios_unsigned.ipa"
           ditto -c -k --sequesterRsrc --keepParent Payload "$ipa"
           mv "$ipa" "$GITHUB_WORKSPACE/out/"
           ls -la "$GITHUB_WORKSPACE/out"
@@ -211,16 +229,13 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [android, windows, ios]
+    needs: [preflight, android, windows, ios]
+    if: github.repository == 'Sxuan-Coder/open-apex-drama' && github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve version from tag
-        id: v
-        run: echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
@@ -229,7 +244,7 @@ jobs:
 
       - name: Extract release notes from updates.json
         run: |
-          ver="${{ steps.v.outputs.name }}"
+          ver="${{ needs.preflight.outputs.name }}"
           python3 - "$ver" <<'PY' > NOTES.md
           import json, sys
           ver = sys.argv[1]
@@ -246,7 +261,7 @@ jobs:
       # 必须在每次发版说明里显式标注，避免被当成可用的正式版本。
       - name: Append the iOS disclaimer
         run: |
-          ver="${{ steps.v.outputs.name }}"
+          ver="${{ needs.preflight.outputs.name }}"
           {
             echo ""
             echo "## iOS（未测试）"
@@ -263,7 +278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ver="${{ steps.v.outputs.name }}"
+          ver="${{ needs.preflight.outputs.name }}"
           gh release create "v$ver" \
             --title "ApexDrama v$ver" \
             --notes-file NOTES.md \

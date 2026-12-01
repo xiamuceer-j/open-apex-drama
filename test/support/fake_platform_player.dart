@@ -66,14 +66,15 @@ class FakePlatformPlayer extends PlatformPlayer {
 
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
-    calls.add('open:${(playable as Media).uri}');
+    final Media media = playable as Media;
+    calls.add('open:${media.uri}');
     openPlayArguments.add(play);
     await openGate;
     if (disposed) return;
     state = state.copyWith(
       playing: play,
       completed: false,
-      position: Duration.zero,
+      position: media.start ?? Duration.zero,
       duration: episodeDuration,
     );
     completedController.add(false);

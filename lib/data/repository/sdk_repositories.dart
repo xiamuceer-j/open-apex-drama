@@ -564,11 +564,8 @@ class SdkPlaybackRepository implements PlaybackRepository {
   final OpenhongguoService _service;
   final DateTime Function() _now;
   final List<Duration> _backoff;
+  static const int _cacheLimit = 128;
   final Map<String, PlaybackBundle> _cache = <String, PlaybackBundle>{};
-
-  /// 按集的作废计数：[invalidate] 某一集时该集自增，用来识别「作废之前就开始」
-  /// 的解析结果。只记被作废过的集，所以不会随解析次数增长。
-  final Map<String, int> _cacheEpoch = <String, int>{};
 
   /// 进行中的解析：并发请求同一集只发一次。
   final Map<String, Future<PlaybackBundle>> _inFlight =
@@ -700,31 +697,36 @@ class SdkPlaybackRepository implements PlaybackRepository {
 
   @override
   void invalidate(String episodeId) {
-    _cacheEpoch[episodeId] = (_cacheEpoch[episodeId] ?? 0) + 1;
     _cache.remove(episodeId);
-    // 该集若还在解析中，让后续请求另起一次；旧请求完成时因计数已变不会回写缓存。
+    // 该集若还在解析中，让后续请求另起一次；旧请求不再拥有回写权限。
     _inFlight.remove(episodeId);
   }
 
   @override
   Future<PlaybackBundle> resolve(String episodeId) {
-    final PlaybackBundle? cached = _cache[episodeId];
+    final PlaybackBundle? cached = _cache.remove(episodeId);
     if (cached != null) {
       if (_isUsable(cached)) {
+        _cache[episodeId] = cached;
         return Future<PlaybackBundle>.value(cached);
       }
       _logResolve('expired episode=$episodeId expiresAt=${cached.expiresAt}');
-      _cache.remove(episodeId);
     }
-    final int epoch = _cacheEpoch[episodeId] ?? 0;
-    return _dedupe(
-      _inFlight,
-      episodeId,
-      () => _resolveWithRetry(episodeId, epoch),
-    );
+    late final Future<PlaybackBundle> request;
+    request = _dedupe(_inFlight, episodeId, () async {
+      final PlaybackBundle bundle = await _resolveWithRetry(episodeId);
+      if (bundle.streams.isNotEmpty && identical(_inFlight[episodeId], request)) {
+        if (_cache.length >= _cacheLimit) {
+          _cache.remove(_cache.keys.first);
+        }
+        _cache[episodeId] = bundle;
+      }
+      return bundle;
+    });
+    return request;
   }
 
-  Future<PlaybackBundle> _resolveWithRetry(String episodeId, int epoch) async {
+  Future<PlaybackBundle> _resolveWithRetry(String episodeId) async {
     for (int attempt = 0; ; attempt++) {
       try {
         final PlaybackBundle bundle = await _guard<PlaybackBundle>(
@@ -734,9 +736,6 @@ class SdkPlaybackRepository implements PlaybackRepository {
             return bundleFrom(result);
           },
         );
-        if (bundle.streams.isNotEmpty && epoch == (_cacheEpoch[episodeId] ?? 0)) {
-          _cache[episodeId] = bundle;
-        }
         // 记录各清晰度编码：bytevc2 等无法解码的编码会在播放器层
         // 黑屏，取址日志看不出问题，必须在这里留痕（issue #8）。
         final String codecs = bundle.streams

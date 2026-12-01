@@ -17,13 +17,13 @@ pubspec.yaml: version: <major>.<minor>.<patch>+<buildNumber>
 buildNumber = major*100 + minor*10 + patch      # 1.1.2 -> 112
 ```
 
-- patch 固定一位数（0–9），满 9 自动进位到 minor：`1.1.9 -> 1.2.0`
+- minor、patch 各固定一位数（0–9），满 9 向上一位进位：`1.1.9 -> 1.2.0`，`1.9.9 -> 2.0.0`
 - 用 `tool/bump_version.ps1` 自增，不要手改：
   ```
   powershell -ExecutionPolicy Bypass -File tool\bump_version.ps1        # patch+1
   powershell -ExecutionPolicy Bypass -File tool\bump_version.ps1 -Version 1.2.0
   ```
-- 该脚本拒绝两位 patch（防止 `1.2.10` 与 `1.3.0` 撞号）
+- 该脚本拒绝多位 minor、patch（防止 `1.10.0` 与 `2.0.0`、`1.2.10` 与 `1.3.0` 撞号）
 
 ### 注意：分 ABI 打包会加偏移
 

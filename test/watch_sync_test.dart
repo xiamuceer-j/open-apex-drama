@@ -1,11 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:apexduanju/app_state/profile.dart';
+import 'package:apexduanju/app_state/sync_settings.dart';
 import 'package:apexduanju/data/local/watch_store.dart';
 import 'package:apexduanju/services/watch_sync_document.dart';
 import 'package:apexduanju/services/watch_sync_service.dart';
 import 'package:apexduanju/services/webdav_client.dart';
 import 'package:apexduanju/services/webdav_sync_settings.dart';
+
+const WebDavConfig _config = WebDavConfig(
+  serverUrl: WebDavConfig.defaultServerUrl,
+  username: 'u',
+  password: 'p',
+);
 
 WatchSnapshot _entry(
   String id, {
@@ -34,34 +47,37 @@ SyncDocument _doc({
   List<WatchSnapshot> favorites = const <WatchSnapshot>[],
   Map<String, int> deletedHistory = const <String, int>{},
   Map<String, int> deletedFavorites = const <String, int>{},
+  SyncableSettings? settings,
 }) {
   return SyncDocument(
     history: history,
     favorites: favorites,
     deletedHistory: deletedHistory,
     deletedFavorites: deletedFavorites,
+    settings: settings,
+  );
+}
+
+http.Response _cloudResponse(SyncDocument document, {String? etag}) {
+  return http.Response.bytes(
+    utf8.encode(document.toJsonString()),
+    200,
+    headers: <String, String>{'etag': ?etag},
   );
 }
 
 /// 内存版 WebDAV：只模拟同步文件本身。
 class _FakeWebDavClient extends WebDavClient {
-  _FakeWebDavClient()
-    : super(
-        config: const WebDavConfig(
-          serverUrl: WebDavConfig.defaultServerUrl,
-          username: 'u',
-          password: 'p',
-        ),
-      );
+  _FakeWebDavClient() : super(config: _config);
 
   String? content;
   int uploadCount = 0;
 
   @override
-  Future<String?> download() async => content;
+  Future<WebDavFile> downloadFile() async => (content: content, etag: null);
 
   @override
-  Future<void> upload(String content) async {
+  Future<void> upload(String content, {WebDavFile? basedOn}) async {
     this.content = content;
     uploadCount++;
   }
@@ -247,6 +263,162 @@ void main() {
   });
 
   group('WatchSyncService', () {
+    test('preserves local records and deletions made during upload', () async {
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final WatchSnapshot favorite = _entry('removed', at: now - 1000);
+      final WatchStore store = await WatchStore.load();
+      await store.upsertHistory(_entry('existing', at: now));
+      await store.toggleFavorite(favorite);
+      final Completer<void> started = Completer<void>();
+      final Completer<void> allowFinish = Completer<void>();
+      final WebDavClient client = WebDavClient(
+        config: _config,
+        client: MockClient((http.Request request) async {
+          if (request.method == 'GET') {
+            return _cloudResponse(
+              _doc(
+                history: <WatchSnapshot>[_entry('downloaded', at: now - 1000)],
+                favorites: <WatchSnapshot>[favorite],
+              ),
+            );
+          }
+          started.complete();
+          await allowFinish.future;
+          return http.Response('', 204);
+        }),
+      );
+      final Future<WatchSyncResult> pending = WatchSyncService(
+        config: client.config,
+        client: client,
+      ).sync(store);
+      await started.future;
+      await store.upsertHistory(_entry('new', at: now + 1));
+      await store.removeFavorite('removed');
+      allowFinish.complete();
+
+      final WatchSyncResult result = await pending;
+      expect(result.pulledRecords, 1);
+      final WatchStore reloaded = await WatchStore.load();
+      expect(reloaded.history().map((WatchSnapshot e) => e.seriesId), <String>[
+        'new',
+        'existing',
+        'downloaded',
+      ]);
+      expect(reloaded.favorites(), isEmpty);
+      expect(reloaded.deletedFavorites(), contains('removed'));
+    });
+
+    test('uploads a local settings edit made during download', () async {
+      final UserProfile original = profileNotifier.value;
+      addTearDown(() => profileNotifier.value = original);
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final Completer<void> started = Completer<void>();
+      final Completer<void> allowFinish = Completer<void>();
+      SyncDocument? uploaded;
+      final WebDavClient client = WebDavClient(
+        config: _config,
+        client: MockClient((http.Request request) async {
+          if (request.method == 'GET') {
+            started.complete();
+            await allowFinish.future;
+            return _cloudResponse(
+              _doc(
+                settings: SyncableSettings(
+                  playbackRate: 1,
+                  nickname: 'cloud',
+                  updatedAt: now - 1000,
+                ),
+              ),
+            );
+          }
+          uploaded = SyncDocument.fromJsonString(request.body);
+          return http.Response('', 204);
+        }),
+      );
+      final Future<WatchSyncResult> pending = WatchSyncService(
+        config: client.config,
+        client: client,
+      ).sync(WatchStore.inMemory());
+      await started.future;
+      await rememberNickname('edited locally');
+      allowFinish.complete();
+
+      expect((await pending).uploaded, isTrue);
+      expect(profileNotifier.value.nickname, 'edited locally');
+      expect(uploaded?.settings?.nickname, 'edited locally');
+    });
+
+    test('propagates a timestamp even when setting values match', () async {
+      final SyncableSettings local = await readSyncableSettings();
+      await setSettingsUpdatedAt(200);
+      final _FakeWebDavClient client = _FakeWebDavClient()
+        ..content = _doc(
+          settings: SyncableSettings(
+            playbackRate: local.playbackRate,
+            nickname: local.nickname,
+            updatedAt: 100,
+          ),
+        ).toJsonString();
+
+      final WatchSyncResult result = await WatchSyncService(
+        config: client.config,
+        client: client,
+      ).sync(WatchStore.inMemory());
+      expect(result.uploaded, isTrue);
+      expect(
+        SyncDocument.fromJsonString(client.content!).settings?.updatedAt,
+        200,
+      );
+    });
+
+    test('retries an ETag conflict with the latest cloud records', () async {
+      final List<String?> conditions = <String?>[];
+      String etag = '"first"';
+      SyncDocument cloud = _doc(
+        history: <WatchSnapshot>[_entry('first', at: 100)],
+      );
+      final WebDavClient client = WebDavClient(
+        config: _config,
+        client: MockClient((http.Request request) async {
+          if (request.method == 'GET') {
+            return _cloudResponse(cloud, etag: etag);
+          }
+          conditions.add(request.headers['If-Match']);
+          if (conditions.length == 1) {
+            cloud = _doc(
+              history: <WatchSnapshot>[
+                ...cloud.history,
+                _entry('concurrent', at: 200),
+              ],
+            );
+            etag = '"second"';
+            return http.Response('', 412);
+          }
+          cloud = SyncDocument.fromJsonString(request.body);
+          return http.Response('', 204);
+        }),
+      );
+      final WatchStore store = WatchStore.inMemory(
+        history: <WatchSnapshot>[_entry('local', at: 300)],
+      );
+
+      final WatchSyncResult result = await WatchSyncService(
+        config: client.config,
+        client: client,
+      ).sync(store);
+      expect(conditions, <String>['"first"', '"second"']);
+      expect(result.pulledRecords, 2);
+      expect(
+        cloud.history.map((WatchSnapshot e) => e.seriesId),
+        unorderedEquals(<String>['local', 'concurrent', 'first']),
+      );
+      expect(store.history().map((WatchSnapshot e) => e.seriesId), <String>[
+        'local',
+        'concurrent',
+        'first',
+      ]);
+    });
+
     test('first sync uploads local data, second device pulls it', () async {
       final _FakeWebDavClient client = _FakeWebDavClient();
 

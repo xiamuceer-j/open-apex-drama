@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../models/catalog.dart';
 import '../models/drama.dart';
 import '../models/playback.dart';
 import '../player/player_environment.dart';
@@ -64,8 +65,11 @@ class _FeedMedia {
 
   /// 首帧渲染完成前，页面继续盖封面，避免黑屏。
   bool ready = false;
+  bool _disposed = false;
 
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     try {
       await player.stop();
     } catch (_) {}
@@ -78,12 +82,14 @@ class _FeedMedia {
 class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   static const HomeFeedKey _feedKey = HomeFeedKey('推荐');
 
-  final PageController _controller = PageController();
+  final PageController _controller = PageController(keepPage: false);
   List<Drama> _feed = const [];
   String _cursor = '';
   bool _hasMore = false;
   bool _initialized = false;
   bool _loadingMore = false;
+  bool _pageLoadFailed = false;
+  int _feedGeneration = 0;
   _FeedMedia? _current;
   _FeedMedia? _next;
   int _index = 0;
@@ -151,10 +157,11 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     _scheduledCurrent = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduledCurrent = false;
-      if (!mounted || !_active) {
+      if (!mounted || !_active || _loading) {
         return;
       }
-      unawaited(_ensureCurrent(drama));
+      final Drama? current = _currentDrama();
+      if (current != null) unawaited(_ensureCurrent(current));
     });
   }
 
@@ -181,8 +188,9 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
     await oldCurrent?.dispose();
     await oldNext?.dispose();
+    if (!mounted || token != _loadToken || !_active) return;
 
-    final _FeedMedia? media = await _prepareMedia(drama);
+    final _FeedMedia? media = await _prepareMedia(drama, token);
     if (!mounted || token != _loadToken || !_active) {
       await media?.dispose();
       return;
@@ -243,7 +251,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       return;
     }
     final int token = _loadToken;
-    final _FeedMedia? media = await _prepareMedia(next);
+    final _FeedMedia? media = await _prepareMedia(next, token);
     if (!mounted || token != _loadToken || !_active) {
       await media?.dispose();
       return;
@@ -284,40 +292,44 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (_loadingMore || !_hasMore || _cursor.isEmpty) {
       return;
     }
-    _loadingMore = true;
+    final int generation = _feedGeneration;
+    final String cursor = _cursor;
+    setState(() => _loadingMore = true);
     try {
-      final HomeFeed next = await ref.read(
-        homeFeedProvider(HomeFeedKey('推荐', _cursor)).future,
-      );
-      if (!mounted) {
+      final DramaPage next = await ref
+          .read(catalogRepositoryProvider)
+          .discoverFeed(_feedKey.channelLabel, cursor: cursor);
+      if (!mounted || generation != _feedGeneration) {
         return;
       }
       final Set<String> known = _feed.map((Drama d) => d.id).toSet();
       final List<Drama> more = next.items
-          .where((Drama d) => !known.contains(d.id))
+          .where((Drama d) => known.add(d.id))
           .toList(growable: false);
-      if (more.isEmpty && next.cursor == _cursor) {
-        _hasMore = false;
-        return;
-      }
       setState(() {
         _feed = <Drama>[..._feed, ...more];
         _cursor = next.cursor;
-        _hasMore = next.hasMore;
+        _hasMore = next.hasMore && _cursor.isNotEmpty && _cursor != cursor;
+        _pageLoadFailed = false;
       });
     } catch (_) {
-      // 下一页失败不影响已加载内容，继续滑动可再次触发。
+      if (mounted && generation == _feedGeneration) {
+        setState(() => _pageLoadFailed = true);
+      }
     } finally {
-      _loadingMore = false;
+      if (mounted && generation == _feedGeneration) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
-  Future<_FeedMedia?> _prepareMedia(Drama drama) async {
+  Future<_FeedMedia?> _prepareMedia(Drama drama, int token) async {
+    bool cancelled() => !mounted || token != _loadToken || !_active;
     Player? player;
     try {
       final repo = ref.read(playbackRepositoryProvider);
       final List<EpisodeInfo> episodes = await repo.episodes(drama.id);
-      if (episodes.isEmpty) {
+      if (cancelled() || episodes.isEmpty) {
         return null;
       }
       final EpisodeInfo? first = episodes
@@ -325,6 +337,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
           .firstOrNull;
       if (first == null) return null;
       final PlaybackBundle bundle = await repo.resolve(first.id);
+      if (cancelled()) return null;
       final StreamInfo? stream =
           bundle.preferred ??
           (bundle.streams.isEmpty ? null : bundle.streams.first);
@@ -405,6 +418,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   void _onPageChanged(int index) {
+    if (index >= _feed.length) return;
     setState(() => _index = index);
     if (!_active) {
       return;
@@ -545,28 +559,30 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     unawaited(_current?.player.setVolume(_muted ? 0 : 100));
   }
 
-  void _shuffle() {
+  void _resetFeed() {
     _loadToken++;
+    _feedGeneration++;
     final _FeedMedia? oldCurrent = _current;
     final _FeedMedia? oldNext = _next;
     _current = null;
     _next = null;
     _failed.clear();
     _initialized = false;
+    _autoplayAllowed = false;
     _feed = const [];
     _cursor = '';
     _hasMore = false;
+    _loading = false;
     _loadingMore = false;
+    _pageLoadFailed = false;
+    _index = 0;
     unawaited(oldCurrent?.dispose());
     unawaited(oldNext?.dispose());
-    _index = 0;
+  }
+
+  void _shuffle() {
+    setState(_resetFeed);
     ref.invalidate(homeFeedProvider(_feedKey));
-    if (_controller.hasClients) {
-      _controller.jumpToPage(0);
-    }
-    if (mounted) {
-      setState(() {});
-    }
   }
 
   @override
@@ -575,29 +591,17 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       AsyncValue<HomeFeed>? previous,
       AsyncValue<HomeFeed> next,
     ) {
-      final List<Drama>? before = previous?.value?.items;
-      final List<Drama>? after = next.value?.items;
-      if (before != after) {
-        _loadToken++;
-        final _FeedMedia? oldCurrent = _current;
-        final _FeedMedia? oldNext = _next;
-        _current = null;
-        _next = null;
-        _failed.clear();
-        _initialized = false;
-        _feed = const [];
-        _cursor = '';
-        _hasMore = false;
-        _loadingMore = false;
-        unawaited(oldCurrent?.dispose());
-        unawaited(oldNext?.dispose());
+      if (_initialized && (next.isLoading || previous?.value != next.value)) {
+        _resetFeed();
       }
     });
 
     final AsyncValue<HomeFeed> feedAsync = ref.watch(
       homeFeedProvider(_feedKey),
     );
-    final HomeFeed? first = feedAsync.value;
+    final HomeFeed? first = feedAsync.isLoading
+        ? null
+        : feedAsync.asData?.value;
     if (!_initialized && first != null) {
       _initialized = true;
       _feed = first.items;
@@ -606,7 +610,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     }
     // 只有成功取到内容后才允许解析和自动播放。
     _autoplayAllowed = first != null && !first.isFallback;
-    final int total = _feed.length;
+    final List<Drama> feed = _feed;
+    final int total = feed.length;
     if (total == 0) {
       final failed = feedAsync.hasError || first?.isFallback == true;
       return _frame(
@@ -642,6 +647,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       );
     }
     _scheduleEnsureCurrent();
+    final int generation = _feedGeneration;
 
     final content = AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -657,12 +663,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
           fit: StackFit.expand,
           children: <Widget>[
             PageView.builder(
+              key: ValueKey<int>(generation),
               controller: _controller,
               scrollDirection: Axis.vertical,
               itemCount: total,
-              onPageChanged: _onPageChanged,
+              onPageChanged: (int index) {
+                if (generation == _feedGeneration) _onPageChanged(index);
+              },
               itemBuilder: (BuildContext context, int page) {
-                final Drama drama = _feed[page];
+                final Drama drama = feed[page];
                 // 只有当前剧在这一页挂 Video；下一部在屏幕外预热，
                 // 避免 PageView 未构建相邻页时首帧等待超时。
                 final _FeedMedia? media = _current?.dramaId == drama.id
@@ -721,6 +730,16 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
+                            if (_hasMore && _index == total - 1)
+                              IconButton(
+                                tooltip: _pageLoadFailed ? '重试加载更多' : '加载更多',
+                                onPressed: _loadingMore ? null : _loadMore,
+                                icon: const Icon(
+                                  Icons.downloading_rounded,
+                                  size: 21,
+                                  color: Colors.white,
+                                ),
+                              ),
                             IconButton(
                               tooltip: _muted ? '取消静音' : '静音',
                               onPressed: _toggleMute,

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../app_state/sync_settings.dart';
 import '../data/local/watch_store.dart';
 import 'watch_sync_document.dart';
@@ -52,23 +54,43 @@ class WatchSyncService {
   final SyncStrategy strategy;
   final WebDavClient _client;
 
-  Future<WatchSyncResult> sync(WatchStore store) async {
-    final SyncDocument local = SyncDocument.fromStore(
-      store,
-      settings: await readSyncableSettings(),
-    );
+  static const int _maxConflictRetries = 2;
 
-    final String? remoteRaw;
-    try {
-      remoteRaw = await _client.download();
-    } on FormatException {
-      throw const WatchSyncFormatException(
-        '云端同步文件无法按 UTF-8 解析，已停止同步以避免覆盖',
+  Future<WatchSyncResult> sync(WatchStore store) async {
+    for (int attempt = 0; ; attempt++) {
+      final WebDavFile remoteFile = await _downloadFile();
+      final SyncDocument local = SyncDocument.fromStore(
+        store,
+        settings: await readSyncableSettings(),
       );
+      try {
+        return await (strategy == SyncStrategy.localOverwrite
+            ? _overwriteRemote(local, remoteFile)
+            : _merge(store, local, remoteFile));
+      } on WebDavException catch (error) {
+        if (error.statusCode != HttpStatus.preconditionFailed ||
+            attempt >= _maxConflictRetries) {
+          rethrow;
+        }
+        // 另一台设备抢先写入，重新 GET 后再用最新版本合并。
+      }
     }
-    if (strategy == SyncStrategy.localOverwrite) {
-      return _overwriteRemote(local, remoteRaw);
+  }
+
+  Future<WebDavFile> _downloadFile() async {
+    try {
+      return await _client.downloadFile();
+    } on FormatException {
+      throw const WatchSyncFormatException('云端同步文件无法按 UTF-8 解析，已停止同步以避免覆盖');
     }
+  }
+
+  Future<WatchSyncResult> _merge(
+    WatchStore store,
+    SyncDocument local,
+    WebDavFile remoteFile,
+  ) async {
+    final String? remoteRaw = remoteFile.content;
     SyncDocument remote;
     if (remoteRaw == null || remoteRaw.trim().isEmpty) {
       remote = SyncDocument.empty();
@@ -83,37 +105,38 @@ class WatchSyncService {
     }
 
     final SyncDocument merged = mergeSyncDocuments(local, remote);
-    // 设置（倍速/昵称）整块新者胜：合并结果与本地不同才落盘，
-    // 避免每次同步都重写一份时间戳。
-    final SyncableSettings? mergedSettings = merged.settings;
-    if (mergedSettings != null &&
-        mergedSettings.updatedAt != local.settings?.updatedAt) {
-      await applySyncedSettings(mergedSettings);
+    final bool uploaded =
+        remoteRaw == null ||
+        merged.contentSignature() != remote.contentSignature();
+    if (uploaded) {
+      await _client.upload(merged.toJsonString(), basedOn: remoteFile);
     }
 
-    final bool contentChanged =
-        remoteRaw == null || merged.contentSignature() != remote.contentSignature();
-    if (contentChanged) {
-      await _client.upload(merged.toJsonString());
+    // 上传等待期间可能继续写入进度、收藏和墓碑。以落盘前的本地状态
+    // 重新合并，且在读取记录与写入内存之间不跨越任何异步操作。
+    final SyncableSettings? remoteSettings = remote.settings;
+    if (remoteSettings != null) {
+      await applySyncedSettings(remoteSettings);
     }
-
-    // 合并结果与本地一致时跳过写盘，避免无意义的变更通知。
-    final bool localChanged =
-        merged.contentSignature() != local.contentSignature();
-    if (localChanged) {
+    final SyncDocument latest = SyncDocument.fromStore(
+      store,
+      settings: await readSyncableSettings(),
+    );
+    final SyncDocument applied = mergeSyncDocuments(latest, remote);
+    if (applied.contentSignature() != latest.contentSignature()) {
       await store.applySyncedData(
-        history: merged.history,
-        favorites: merged.favorites,
-        deletedHistory: merged.deletedHistory,
-        deletedFavorites: merged.deletedFavorites,
+        history: applied.history,
+        favorites: applied.favorites,
+        deletedHistory: applied.deletedHistory,
+        deletedFavorites: applied.deletedFavorites,
       );
     }
 
     return WatchSyncResult(
-      historyCount: merged.history.length,
-      favoriteCount: merged.favorites.length,
-      uploaded: contentChanged,
-      pulledRecords: _countNew(local, merged),
+      historyCount: applied.history.length,
+      favoriteCount: applied.favorites.length,
+      uploaded: uploaded,
+      pulledRecords: _countNew(latest, applied),
     );
   }
 
@@ -121,8 +144,9 @@ class WatchSyncService {
   /// 损坏的云端文件也直接替换（用户已在界面上确认过覆盖）。
   Future<WatchSyncResult> _overwriteRemote(
     SyncDocument local,
-    String? remoteRaw,
+    WebDavFile remoteFile,
   ) async {
+    final String? remoteRaw = remoteFile.content;
     final SyncDocument document = SyncDocument(
       history: local.history,
       favorites: local.favorites,
@@ -135,16 +159,14 @@ class WatchSyncService {
     if (remoteRaw != null && remoteRaw.trim().isNotEmpty) {
       try {
         remoteDiffers =
-            SyncDocument.fromJsonString(
-              remoteRaw,
-            ).contentSignature() !=
+            SyncDocument.fromJsonString(remoteRaw).contentSignature() !=
             document.contentSignature();
       } on FormatException {
         remoteDiffers = true;
       }
     }
     if (remoteDiffers) {
-      await _client.upload(document.toJsonString());
+      await _client.upload(document.toJsonString(), basedOn: remoteFile);
     }
     return WatchSyncResult(
       historyCount: document.history.length,

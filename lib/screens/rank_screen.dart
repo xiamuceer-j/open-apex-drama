@@ -21,11 +21,7 @@ class RankScreen extends ConsumerStatefulWidget {
 }
 
 class _RankScreenState extends ConsumerState<RankScreen> {
-  /// 默认榜单的 family 键：[contentId, boardId] 均传空串。
-  /// const 字面量保证键值稳定，命中同一条 provider 缓存。
-  static const List<String> _defaultIds = <String>['', ''];
-
-  List<String> _ids = _defaultIds;
+  ({String contentId, String boardId}) _ids = (contentId: '', boardId: '');
   int _tabIndex = 0;
 
   /// 最近一次拿到的 Tab 集合；切 Tab 重新加载时保持 Tab 条不闪空。
@@ -43,7 +39,7 @@ class _RankScreenState extends ConsumerState<RankScreen> {
     final RankTab tab = _tabs[index];
     setState(() {
       _tabIndex = index;
-      _ids = <String>[tab.contentId, tab.boardId];
+      _ids = (contentId: tab.contentId, boardId: tab.boardId);
     });
   }
 

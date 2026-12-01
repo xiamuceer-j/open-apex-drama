@@ -833,11 +833,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _episodeCount = _activeDrama.episodes;
     try {
       _buildPlayer();
-      if (_isWindowsPlatform) {
-        unawaited(_bootInitial());
-      } else {
-        _boot();
-      }
+      unawaited(_bootInitial());
     } catch (error) {
       _loading = false;
       _error = '播放器初始化失败';
@@ -845,6 +841,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _bootInitial() async {
+    final int token = _bootToken;
+    final int initialEpisode = _episode;
     Duration resume = Duration.zero;
     try {
       final history = await ref.read(historyProvider.future);
@@ -853,13 +851,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           .where(
             (h) =>
                 h.seriesId == _seriesId &&
-                h.lastEpisodeNumber == _episode &&
+                h.lastEpisodeNumber == initialEpisode &&
                 h.isInProgress,
           )
           .firstOrNull;
       if (record != null) resume = Duration(seconds: record.progressSeconds);
     } catch (_) {}
-    if (mounted) await _boot(resumeFrom: resume);
+    if (mounted && token == _bootToken) {
+      await _boot(resumeFrom: resume, resumeEpisode: initialEpisode);
+    }
   }
 
   /// 创建 Player / VideoController 并挂好事件监听。
@@ -1203,11 +1203,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   ///
   /// [stream] 指定要播放的清晰度档位（切清晰度时传入）；
   /// [resumeFrom] 打开后回跳的进度（切清晰度时保持原位置）；
+  /// [resumeEpisode] 指定历史进度所属的集数，避免用于回退选择的其他分集；
   /// [playWhenReady] 为 false 时打开后保持暂停；
   /// [isQualitySwitch] 标记本次启动来自切档，失败时走专属兜底。
   Future<void> _boot({
     StreamInfo? stream,
     Duration resumeFrom = Duration.zero,
+    int? resumeEpisode,
     bool playWhenReady = true,
     bool isQualitySwitch = false,
   }) async {
@@ -1243,6 +1245,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _cachedOpenErrorSub = null;
     // 本次是否复用了相邻集预解析结果（失败时丢弃缓存重试一次）。
     bool usedCachedBundle = false;
+    Duration resumePosition = resumeFrom;
     bool superseded() => !mounted || token != _bootToken;
     setState(() {
       _loading = true;
@@ -1273,6 +1276,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (episode == null || !episode.playable) {
         throw StateError('没有可用分集');
       }
+      if (resumeEpisode != null && resumeEpisode != episode.number) {
+        resumePosition = Duration.zero;
+      }
+      // 移动端 open 返回时网络流可能仍在加载，通过 Media.start 在 mpv
+      // 打开媒体时应用历史进度，避免文件就绪前发出 seek。
+      final Duration? mediaStart =
+          !_isWindowsPlatform &&
+              resumeEpisode != null &&
+              resumePosition > Duration.zero
+          ? resumePosition
+          : null;
       _episode = episode.number;
       _resolvedEpisodeId = episode.id;
 
@@ -1319,7 +1333,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           unawaited(
             _boot(
               stream: stream,
-              resumeFrom: resumeFrom,
+              resumeFrom: resumePosition,
+              resumeEpisode: resumeEpisode,
               playWhenReady: _isWindowsPlatform
                   ? _pendingPlayWhenReady
                   : playWhenReady,
@@ -1396,7 +1411,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             unawaited(
               _retryWithoutCache(
                 stream: stream,
-                resumeFrom: resumeFrom,
+                resumeFrom: resumePosition,
+                resumeEpisode: resumeEpisode,
                 playWhenReady: playWhenReady,
               ),
             );
@@ -1423,7 +1439,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         );
         if (superseded()) return;
         await player.open(
-          Media(chosen.url),
+          Media(chosen.url, start: mediaStart),
           play: _isWindowsPlatform ? false : playWhenReady,
         );
         if (superseded()) return;
@@ -1467,12 +1483,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (!playWhenReady) {
         await player.pause();
       }
-      if (resumeFrom > Duration.zero) {
+      if (mediaStart == null && resumePosition > Duration.zero) {
         // 新流时长未知时直接 seek；已知且短于原进度则钳到结尾。
         final Duration total = player.state.duration;
-        final Duration target = total > Duration.zero && resumeFrom > total
+        final Duration target = total > Duration.zero && resumePosition > total
             ? total
-            : resumeFrom;
+            : resumePosition;
         if (target > Duration.zero) {
           await player.seek(target);
         }
@@ -1510,14 +1526,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         unawaited(
           _retryWithoutCache(
             stream: stream,
-            resumeFrom: resumeFrom,
+            resumeFrom: resumePosition,
+            resumeEpisode: resumeEpisode,
             playWhenReady: playWhenReady,
           ),
         );
         return;
       }
       if (isQualitySwitch) {
-        await _handleSwitchFailure(stream, resumeFrom);
+        await _handleSwitchFailure(stream, resumePosition);
       } else if (mounted) {
         setState(() {
           _loading = false;
@@ -1533,14 +1550,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         unawaited(
           _retryWithoutCache(
             stream: stream,
-            resumeFrom: resumeFrom,
+            resumeFrom: resumePosition,
+            resumeEpisode: resumeEpisode,
             playWhenReady: playWhenReady,
           ),
         );
         return;
       }
       if (isQualitySwitch) {
-        await _handleSwitchFailure(stream, resumeFrom);
+        await _handleSwitchFailure(stream, resumePosition);
       } else if (mounted) {
         setState(() {
           _loading = false;
@@ -1662,6 +1680,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _retryWithoutCache({
     StreamInfo? stream,
     Duration resumeFrom = Duration.zero,
+    int? resumeEpisode,
     bool playWhenReady = true,
   }) {
     if (_resolvedEpisodeId.isNotEmpty) {
@@ -1670,6 +1689,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return _boot(
       stream: stream,
       resumeFrom: resumeFrom,
+      resumeEpisode: resumeEpisode,
       playWhenReady: _isWindowsPlatform ? _pendingPlayWhenReady : playWhenReady,
     );
   }

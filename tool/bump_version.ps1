@@ -4,11 +4,10 @@
 # Version scheme
 #   version: <major>.<minor>.<patch>+<versionCode>
 #   versionCode = major*100 + minor*10 + patch
-#   e.g. 1.1.1 -> 111, 1.1.2 -> 112, 1.2.0 -> 120, 1.12.0 -> 220
+#   e.g. 1.1.1 -> 111, 1.1.2 -> 112, 1.2.0 -> 120, 2.0.0 -> 200
 #
-# Invariant: patch stays a single digit (0-9). Bumping past 9 rolls over to
-# the next minor (1.1.9 -> 1.2.0), so the versionCode slots never overlap.
-# With that invariant the encoding is unambiguous even when minor is 2 digits.
+# Invariant: minor and patch each stay a single digit (0-9). Bumping
+# past 9 carries over (1.1.9 -> 1.2.0; 1.9.9 -> 2.0.0).
 #
 # Usage (from repo root):
 #   powershell -ExecutionPolicy Bypass -File tool\bump_version.ps1
@@ -17,7 +16,8 @@
 #       -> sets explicit version, build number still derived
 
 param(
-    [string]$Version
+    [string]$Version,
+    [switch]$Check
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,29 +25,28 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $pubspecPath = Join-Path $repoRoot "pubspec.yaml"
 
 $content = [System.IO.File]::ReadAllText($pubspecPath, [System.Text.Encoding]::UTF8)
-$match = [regex]::Match($content, '(?m)^version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)(?:\+[0-9]+)?')
+$match = [regex]::Match($content, '(?m)^version:[ \t]*(0|[1-9][0-9]*)\.([0-9])\.([0-9])(?:\+([0-9]+))?[ \t]*\r?$')
 if (-not $match.Success) { throw "Cannot parse version from pubspec.yaml" }
 
 $major = [int]$match.Groups[1].Value
 $minor = [int]$match.Groups[2].Value
 $patch = [int]$match.Groups[3].Value
 
-if ($Version) {
-    $vm = [regex]::Match($Version, '^([0-9]+)\.([0-9]+)\.([0-9])$')
+if ($PSBoundParameters.ContainsKey('Version')) {
+    $vm = [regex]::Match($Version, '\A(0|[1-9][0-9]*)\.([0-9])\.([0-9])\z')
     if (-not $vm.Success) {
-        throw "-Version must look like 1.2.0 with a single-digit patch (0-9)"
+        throw "-Version must look like 1.2.0 with single-digit minor and patch (0-9)"
     }
     $major = [int]$vm.Groups[1].Value
     $minor = [int]$vm.Groups[2].Value
     $patch = [int]$vm.Groups[3].Value
 }
-else {
-    # Single-digit patch invariant: 1.1.9 -> 1.2.0, never 1.1.10.
+elseif (-not $Check) {
     $patch++
     if ($patch -gt 9) {
         $patch = 0
         $minor++
-        if ($minor -gt 99) {
+        if ($minor -gt 9) {
             $minor = 0
             $major++
         }
@@ -57,6 +56,14 @@ else {
 $name = "$major.$minor.$patch"
 $code = $major * 100 + $minor * 10 + $patch
 $newLine = "version: $name+$code"
+
+if ($Check) {
+    if (-not $PSBoundParameters.ContainsKey('Version') -and $match.Groups[4].Value -cne "$code") {
+        throw "pubspec.yaml must declare $newLine"
+    }
+    Write-Output "$name+$code"
+    return
+}
 
 # Replace the whole version line, keeping the rest of the file untouched.
 $updated = [regex]::Replace(

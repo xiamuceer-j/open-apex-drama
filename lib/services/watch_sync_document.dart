@@ -114,7 +114,7 @@ class SyncDocument {
     );
   }
 
-  /// 内容签名：忽略 updatedAt / 排版差异，用于判断云端是否需要重写。
+  /// 内容签名：忽略文档自身的 updatedAt，保留用于合并的设置更新时间。
   String contentSignature() {
     return jsonEncode(<String, Object?>{
       'history': <Object>[
@@ -127,6 +127,7 @@ class SyncDocument {
       'deletedHistory': _sortedMap(deletedHistory),
       'deletedFavorites': _sortedMap(deletedFavorites),
       if (settings != null) 'settings': settings!.toJson(),
+      if (settings != null) 'settingsUpdatedAt': settings!.updatedAt,
     });
   }
 

@@ -1,7 +1,7 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
-import 'package:apexduanju/services/update_manifest.dart';
 import 'package:apexduanju/services/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,7 +20,7 @@ void main() {
     await server.close(force: true);
   });
 
-  test('API 失败时从 updates.json 兜底并拼出下载地址', () async {
+  test('API 失败时从 updates.json 取说明，并打开 GitHub Release', () async {
     server.listen((HttpRequest request) {
       if (request.uri.path == '/latest') {
         request.response.statusCode = HttpStatus.internalServerError;
@@ -50,13 +50,73 @@ void main() {
     expect(info.notes, '## 国内镜像兜底');
     expect(
       info.downloadUrl,
-      UpdateManifest.assetUrl(
-        owner: 'Sxuan-Coder',
-        repo: 'open-apex-drama',
-        version: '1.5.1',
-        windows: Platform.isWindows,
-      ),
+      'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.5.1',
     );
+    expect(info.sha256, isNull);
+  });
+
+  test('按 ABI 选包，Windows 优先安装器，并缓存官方摘要', () async {
+    const String root =
+        'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/v1.6.1';
+    final String hash = List<String>.filled(64, 'a').join();
+    int calls = 0;
+    server.listen((HttpRequest request) async {
+      calls++;
+      final List<String> names = <String>[
+        'ApexDrama-1.6.1-windows-x64.zip',
+        'ApexDrama-v1.6.1-arm64-v8a.apk',
+        'ApexDrama-v1.6.1-armeabi-v7a.apk',
+        'ApexDrama-1.6.1-windows-x64-setup.exe',
+        'ApexDrama-1.6.1_ios_unsigned.ipa',
+      ];
+      request.response.write(
+        jsonEncode(<String, Object>{
+          'tag_name': 'v1.6.1',
+          'assets': <Map<String, String>>[
+            for (final String name in names)
+              <String, String>{
+                'name': name,
+                'browser_download_url': '$root/$name',
+                'digest': 'sha256:$hash',
+              },
+          ],
+        }),
+      );
+      await request.response.close();
+    });
+
+    Future<UpdateInfo?> check(Abi abi, {bool useCache = false}) =>
+        UpdateService.check(
+          '1.6.0',
+          apiUrl: '$base/latest',
+          abi: abi,
+          useCache: useCache,
+        );
+
+    expect(
+      (await check(Abi.windowsX64))?.downloadUrl,
+      '$root/ApexDrama-1.6.1-windows-x64-setup.exe',
+    );
+    expect(
+      (await check(Abi.androidArm64))?.downloadUrl,
+      '$root/ApexDrama-v1.6.1-arm64-v8a.apk',
+    );
+    expect(
+      (await check(Abi.androidArm))?.downloadUrl,
+      '$root/ApexDrama-v1.6.1-armeabi-v7a.apk',
+    );
+    final UpdateInfo? cached = await check(Abi.androidArm, useCache: true);
+    expect(cached?.sha256, hash);
+    expect(calls, 3);
+
+    for (final Abi abi in <Abi>[Abi.iosArm64, Abi.androidX64]) {
+      final UpdateInfo? info = await check(abi, useCache: true);
+      expect(
+        info?.downloadUrl,
+        'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.6.1',
+      );
+      expect(info?.sha256, isNull);
+    }
   });
 
   test('清单可达但已是最新时返回 null，不抛限流错误', () async {
@@ -98,11 +158,15 @@ void main() {
         'assets': <Map<String, String>>[
           <String, String>{
             'name': 'ApexDrama-v1.5.0-arm64-v8a.apk',
-            'browser_download_url': 'https://example.com/a.apk',
+            'browser_download_url':
+                'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/'
+                'v1.5.0/ApexDrama-v1.5.0-arm64-v8a.apk',
           },
           <String, String>{
             'name': 'ApexDrama-1.5.0-windows-x64-setup.exe',
-            'browser_download_url': 'https://example.com/setup.exe',
+            'browser_download_url':
+                'https://github.com/Sxuan-Coder/open-apex-drama/releases/download/'
+                'v1.5.0/ApexDrama-1.5.0-windows-x64-setup.exe',
           },
         ],
       });
@@ -118,8 +182,14 @@ void main() {
       '1.4.0',
       apiUrl: '$base/latest',
       manifestUrls: <String>['$base/updates.json'],
+      abi: Abi.windowsX64,
     );
     expect(info?.version, '1.5.0');
+    expect(
+      info?.downloadUrl,
+      'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.5.0',
+    );
+    expect(info?.sha256, isNull);
   });
 
   test('API 与清单都失败时抛出 UpdateException', () async {

@@ -89,17 +89,42 @@ void main() {
 
   test('PUT 遇到 409（目录缺失）时建目录并重试一次', () async {
     final List<String> calls = <String>[];
+    final List<String?> conditions = <String?>[];
     bool putRetried = false;
     final WebDavClient client = _client((http.Request request) async {
       calls.add(request.method);
+      if (request.method == 'GET') return http.Response('', 409);
+      if (request.method == 'PUT') {
+        conditions.add(request.headers['if-none-match']);
+      }
       if (request.method == 'PUT' && !putRetried) {
         putRetried = true;
         return http.Response('', 409);
       }
-      return http.Response('', request.method == 'MKCOL' ? 201 : 201);
+      return http.Response('', 201);
     });
-    await client.upload('{}');
-    expect(calls, <String>['PUT', 'MKCOL', 'PUT']);
+    final WebDavFile snapshot = await client.downloadFile();
+    await client.upload('{}', basedOn: snapshot);
+    expect(calls, <String>['GET', 'PUT', 'MKCOL', 'PUT']);
+    expect(conditions, <String>['*', '*']);
+  });
+
+  test('弱 ETag 仍可以同步已有文件', () async {
+    late http.Request put;
+    final WebDavClient client = _client((http.Request request) async {
+      if (request.method == 'GET') {
+        return http.Response('{}', 200, headers: <String, String>{
+          'etag': 'W/"weak"',
+        });
+      }
+      put = request;
+      return http.Response('', 204);
+    });
+    final WebDavFile snapshot = await client.downloadFile();
+    await client.upload('{}', basedOn: snapshot);
+    expect(snapshot.content, '{}');
+    expect(put.headers['if-match'], isNull);
+    expect(put.headers['if-none-match'], isNull);
   });
 
   test('PUT 的 400 会带上动作说明，便于定位', () async {

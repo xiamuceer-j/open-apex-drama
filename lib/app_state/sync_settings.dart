@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'playback_prefs.dart';
@@ -46,7 +48,16 @@ class SyncableSettings {
 
 const String _kSettingsUpdatedAtKey = 'settings.updatedAt.v1';
 
-Future<int> readSettingsUpdatedAt() async {
+// 设置值和版本号位于不同的偏好键，串行更新以免同步读到一半的改动。
+Future<void> _settingsQueue = Future<void>.value();
+
+Future<T> _withSettings<T>(Future<T> Function() action) {
+  final Future<T> result = _settingsQueue.then((_) => action());
+  _settingsQueue = result.then<void>((_) {}, onError: (Object _) {});
+  return result;
+}
+
+Future<int> _readSettingsUpdatedAt() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     return prefs.getInt(_kSettingsUpdatedAtKey) ?? 0;
@@ -55,12 +66,18 @@ Future<int> readSettingsUpdatedAt() async {
   }
 }
 
-/// 本地设置改动后调用：把版本时间推到当前时刻。
-Future<void> touchSettingsUpdatedAt() async {
-  await setSettingsUpdatedAt(DateTime.now().millisecondsSinceEpoch);
+/// 新时间戳必须大于上一版本，含来自时钟更快的设备的版本。
+Future<void> _touchSettingsUpdatedAt() async {
+  final int previous = await _readSettingsUpdatedAt();
+  await _setSettingsUpdatedAt(
+    math.max(DateTime.now().millisecondsSinceEpoch, previous + 1),
+  );
 }
 
-Future<void> setSettingsUpdatedAt(int value) async {
+Future<void> setSettingsUpdatedAt(int value) =>
+    _withSettings(() => _setSettingsUpdatedAt(value));
+
+Future<void> _setSettingsUpdatedAt(int value) async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kSettingsUpdatedAtKey, value);
@@ -70,30 +87,31 @@ Future<void> setSettingsUpdatedAt(int value) async {
 }
 
 /// 当前本机的可同步设置。
-Future<SyncableSettings> readSyncableSettings() async {
+Future<SyncableSettings> readSyncableSettings() => _withSettings(() async {
   return SyncableSettings(
     playbackRate: playbackRateNotifier.value,
     nickname: profileNotifier.value.nickname,
-    updatedAt: await readSettingsUpdatedAt(),
+    updatedAt: await _readSettingsUpdatedAt(),
   );
-}
+});
 
 /// 记住用户新选的倍速（本地 + 同步时间戳）。
-Future<void> rememberPlaybackRate(double rate) async {
+Future<void> rememberPlaybackRate(double rate) => _withSettings(() async {
   await savePlaybackRate(rate);
-  await touchSettingsUpdatedAt();
-}
+  await _touchSettingsUpdatedAt();
+});
 
 /// 记住用户改的昵称（本地 + 同步时间戳）。
-Future<void> rememberNickname(String nickname) async {
+Future<void> rememberNickname(String nickname) => _withSettings(() async {
   await saveNickname(nickname);
-  await touchSettingsUpdatedAt();
-}
+  await _touchSettingsUpdatedAt();
+});
 
-/// 应用云端设置：先写本地内存/存储，再把时间戳回写成云端那份，
-/// 否则本地时间戳被刷新成「现在」，下一次同步会反向上传覆盖云端。
-Future<void> applySyncedSettings(SyncableSettings settings) async {
-  await savePlaybackRate(settings.playbackRate);
-  await saveNickname(settings.nickname);
-  await setSettingsUpdatedAt(settings.updatedAt);
-}
+/// 云端版本仍较新才应用，保留用户在网络请求期间写入的更新。
+Future<void> applySyncedSettings(SyncableSettings settings) =>
+    _withSettings(() async {
+      if (settings.updatedAt <= await _readSettingsUpdatedAt()) return;
+      await savePlaybackRate(settings.playbackRate);
+      await saveNickname(settings.nickname);
+      await _setSettingsUpdatedAt(settings.updatedAt);
+    });
