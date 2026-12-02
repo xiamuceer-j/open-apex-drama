@@ -1,10 +1,10 @@
 name: apexduanju
-description: "ApexDrama：基于开源 SDK 的第三方短剧客户端（Android / Windows），非官方、免登录，仅供学习研究。"
+description: "ApexDrama：基于开源 SDK 的第三方短剧客户端（Android / Windows / macOS），非官方、免登录，仅供学习研究。"
 publish_to: 'none'
 
 # 版本号规则：buildNumber = major*100 + minor*10 + patch（1.4.0 -> 140）
 # 与已发布 Release 的版本保持连续；发版用 tool/bump_version.ps1 自增。
-version: 1.6.2+162
+version: 1.7.2+172
 
 environment:
   sdk: ^3.13.7
@@ -21,7 +21,7 @@ dependencies:
     git:
       url: https://github.com/Sxuan-Coder/openhongguo.git
       path: bindings/flutter
-      ref: df01210
+      ref: "32346e0"
   flutter_riverpod: ^3.4.3
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
@@ -31,6 +31,9 @@ dependencies:
   url_launcher: ^6.3.3
   package_info_plus: ^10.2.2
   media_kit_libs_windows_video: ^1.0.11
+  # macOS 桌面播放内核（libmpv xcframeworks）。缺点：pod install 时会联网
+  # 从 GitHub releases 下载约 100MB，且把最低系统版本钉在 macOS 12。
+  media_kit_libs_macos_video: ^1.1.4
   window_manager: ^0.5.1
   path_provider: ^2.1.6
   open_filex: ^5.0.0

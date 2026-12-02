@@ -36,7 +36,7 @@ void main() {
   PlayerBundle createPlayer() {
     final fake = FakePlatformPlayer();
     players.add(fake);
-    return (player: Player(platformPlayer: fake), controller: null);
+    return (player: Player(platformPlayer: fake), controller: null, probe: null);
   }
 
   Future<void> flush() => Future<void>.delayed(Duration.zero);

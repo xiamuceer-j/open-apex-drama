@@ -56,6 +56,11 @@ class UpdatePrompt {
       }
       return;
     }
+    // macOS 不提供应用内「直连下载」：包是 zip，下载完只能用系统默认程序
+    // 打开（资源管理器定位），而替换正在运行的 .app 需要先杀掉自己再起辅助
+    // 进程——分发场景下不划算。macOS 直接给网页下载，用户自己拖进「应用
+    // 程序」。同时这也绕开了 open_filex 没有 macOS 实现的问题。
+    final bool inAppDownload = !Platform.isMacOS;
     await showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
@@ -83,11 +88,11 @@ class UpdatePrompt {
             },
             child: const Text('网页下载'),
           ),
-          if (update.sha256 case final String digest)
+          if (inAppDownload && update.sha256 != null)
             FilledButton(
               onPressed: () {
                 Navigator.of(dialogContext).pop();
-                _downloadInApp(context, update!, digest, snack);
+                _downloadInApp(context, update!, update.sha256!, snack);
               },
               child: const Text('直连下载'),
             ),

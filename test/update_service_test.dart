@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:apexduanju/services/update_manifest.dart';
 import 'package:apexduanju/services/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -207,5 +208,13 @@ void main() {
       ),
       throwsA(isA<UpdateException>()),
     );
+  });
+
+  test('macOS assets are selected by ABI without Windows fallback', () {
+    for (final abi in [Abi.macosArm64, Abi.macosX64]) {
+      expect(UpdateManifest.assetNamesFor('1.6.1', abi), [
+        'ApexDrama-1.6.1-macos-universal.zip',
+      ]);
+    }
   });
 }

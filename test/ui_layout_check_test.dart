@@ -23,6 +23,7 @@ import 'package:apexduanju/screens/drama_detail_screen.dart';
 import 'package:apexduanju/screens/following_screen.dart';
 import 'package:apexduanju/screens/home_screen.dart';
 import 'package:apexduanju/screens/membership_screen.dart';
+import 'package:apexduanju/screens/playback_settings_screen.dart';
 import 'package:apexduanju/screens/player_screen.dart';
 import 'package:apexduanju/screens/profile_screen.dart';
 import 'package:apexduanju/screens/rank_screen.dart';
@@ -132,6 +133,7 @@ void main() {
       await pumpScreen(tester, DownloadsScreen(onBrowse: _noop), size: size);
       await pumpScreen(tester, const RecentUpdatesScreen(), size: size);
       await pumpScreen(tester, const SettingsScreen(), size: size);
+      await pumpScreen(tester, const PlaybackSettingsScreen(), size: size);
     });
   }
 
@@ -404,6 +406,12 @@ void main() {
     await pumpScreen(
       tester,
       const SettingsScreen(),
+      size: size,
+      textScale: 1.3,
+    );
+    await pumpScreen(
+      tester,
+      const PlaybackSettingsScreen(),
       size: size,
       textScale: 1.3,
     );
@@ -1523,6 +1531,10 @@ class _ThirtyEpisodePlaybackRepository extends PlaybackRepository {
 
   @override
   void invalidate(String episodeId) {}
+
+  @override
+  Future<PlaybackBundle> resolveForPlayback(String episodeId) =>
+      resolve(episodeId);
 
   @override
   Future<List<DanmakuCue>> danmaku(String seriesId, String episodeId) async {

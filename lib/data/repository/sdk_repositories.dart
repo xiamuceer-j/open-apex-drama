@@ -9,20 +9,33 @@ import '../../models/drama.dart';
 import '../../models/playback.dart';
 import '../../models/search_results.dart';
 import '../../models/series_detail.dart';
+import '../../services/runtime_config.dart';
 import '../mappers.dart';
+import '../rank_mapper.dart';
+import '../recommend_rotation.dart';
 import '../remote/openhongguo_service.dart';
 import 'repositories.dart';
 
 /// 基于水果端 SDK 的实现。
 class SdkCatalogRepository extends CatalogRepository {
-  SdkCatalogRepository({OpenhongguoService? service, DateTime Function()? now})
-      : _service = service ?? OpenhongguoService.instance,
-        _now = now ?? DateTime.now;
+  SdkCatalogRepository({
+    OpenhongguoService? service,
+    DateTime Function()? now,
+    Set<String> Function()? watchedSeriesIds,
+  }) : _service = service ?? OpenhongguoService.instance,
+       _now = now ?? DateTime.now,
+       _watchedSource = watchedSeriesIds;
 
   final OpenhongguoService _service;
 
   /// 季数探测冷却用的时间源；可注入便于测试。
   final DateTime Function() _now;
+
+  /// 观看历史里的剧 id；推荐区据此把看过的排到后面。
+  /// 数据层不直接依赖 Riverpod，由 provider 注入读取方式。
+  final Set<String> Function()? _watchedSource;
+
+  Set<String> get _watched => _watchedSource?.call() ?? const <String>{};
 
   Future<T> _guard<T>(Future<T> Function(OpenhongguoClient client) run) async {
     try {
@@ -304,6 +317,13 @@ class SdkCatalogRepository extends CatalogRepository {
   /// 也避免推荐位每次刷新出不同内容。过期后重新拉取，失败时退回旧数据。
   static const Duration _detailCacheTtl = Duration(minutes: 10);
   static const int _detailCacheLimit = 40;
+
+  /// 推荐候选池最多翻的页数：一页约十条，三页足够让不同剧切出不同窗口，
+  /// 又不至于一次把匿名目录额度吃光；结果按类型缓存十分钟。
+  static const int _recommendPoolPages = 3;
+
+  /// 推荐位一次展示的条数（横向列表，约一屏四张）。
+  static const int _recommendCount = 10;
   final Map<String, _CachedDetail> _detailCache = <String, _CachedDetail>{};
 
   /// 进行中的详情请求：同一部剧的并发调用复用同一个 Future，
@@ -372,17 +392,21 @@ class SdkCatalogRepository extends CatalogRepository {
         final seasonsFuture = seriesSeasons(seriesId).catchError(
           (Object _) => const <SeasonInfo>[],
         );
-        final Future<List<Drama>> sameKindFuture = kind == '短剧'
-            ? Future<List<Drama>>.value(const <Drama>[])
-            : _discoverSameKind(client, kind);
+        final Future<List<Drama>> poolFuture = _recommendPool(client, kind);
         final Recommend recommend = await recommendFuture;
         final seasons = await seasonsFuture;
-        final List<Drama> sameKind = await sameKindFuture;
+        final List<Drama> pool = await poolFuture;
         final _Recommendation recommendation = _recommendationFor(
           series: series,
           recommend: recommend,
           kind: kind,
-          sameKind: sameKind,
+          pool: pool,
+          watched: _watched,
+        );
+        debugPrint(
+          '[recommend:$seriesId] kind=$kind pool=${pool.length} '
+          'title=${recommendation.title} n=${recommendation.items.length} '
+          '${recommendation.items.take(3).map((Drama d) => d.title).join(' / ')}',
         );
         return SeriesDetailData(
           drama: dramaFromSeries(series, kind: kind),
@@ -423,13 +447,59 @@ class SdkCatalogRepository extends CatalogRepository {
     }
   }
 
+  /// 推荐候选池：同类型频道翻若干页的结果。
+  /// 池子越大，不同剧轮转出来的差异越明显；按类型缓存摊薄多页请求的额度开销。
+  Future<List<Drama>> _recommendPool(OpenhongguoClient client, String kind) async {
+    // 频道名要走映射表：短剧对应「真人剧」频道，直接传中文类型名服务端不认。
+    final String? channel = kDiscoverChannels[kind];
+    if (channel == null) {
+      return const <Drama>[];
+    }
+    final _CachedFeed? cached = _kindFeedCache[kind];
+    if (cached != null && cached.isFresh) {
+      return cached.items;
+    }
+    final List<Drama> pool = <Drama>[];
+    String cursor = '';
+    for (int page = 0; page < _recommendPoolPages; page++) {
+      try {
+        final PagedResult<SeriesSummary> result = await client.discover(
+          DiscoverOptions(
+            channel: channel,
+            cursor: cursor.isEmpty ? null : cursor,
+          ),
+        );
+        for (final SeriesSummary item in result.items) {
+          if (item.id.isEmpty || item.episodeCount <= 0) {
+            continue;
+          }
+          pool.add(dramaFromSummary(item, kind: kind));
+        }
+        if (!result.hasMore || result.cursor.isEmpty) {
+          break;
+        }
+        cursor = result.cursor;
+      } catch (_) {
+        // 翻页失败就用手上已有的部分，不回退整块推荐。
+        break;
+      }
+    }
+    if (pool.isEmpty) {
+      return cached?.items ?? const <Drama>[];
+    }
+    _kindFeedCache[kind] = _CachedFeed(pool);
+    return pool;
+  }
+
   /// 统一处理详情页推荐：匿名接口固定回通用的「更多好剧」（与当前剧无关、
-  /// 且恒为真人剧），非真人剧时改用同类型频道内容，替换不到就隐藏推荐区。
+  /// 且恒为真人剧），这里把通用榜单（仅短剧可信）与频道池合并后轮转，
+  /// 让不同剧拿到不同的一组，同题材优先并排除看过的。
   static _Recommendation _recommendationFor({
     required Series series,
     required Recommend recommend,
     required String kind,
-    required List<Drama> sameKind,
+    required List<Drama> pool,
+    required Set<String> watched,
   }) {
     final String cellTitle = recommend.cellTitle.trim();
     final List<Drama> generic = <Drama>[
@@ -443,51 +513,65 @@ class SdkCatalogRepository extends CatalogRepository {
         items: generic,
       );
     }
-    if (kind == '短剧') {
-      return _Recommendation(title: cellTitle, items: generic);
+    // 非短剧类型不信通用榜单（那是全真人剧），只用同类型频道池，
+    // 拿不到就隐藏推荐区，避免漫剧下面挂一排真人剧。
+    final List<Drama> source = kind == '短剧'
+        ? <Drama>[...generic, ...pool]
+        : pool;
+    final List<Drama> candidates = <Drama>[];
+    final Set<String> seen = <String>{};
+    for (final Drama item in source) {
+      if (item.id == series.id || !seen.add(item.id)) {
+        continue;
+      }
+      candidates.add(item);
     }
-    final List<Drama> candidates = <Drama>[
-      for (final Drama item in sameKind)
-        if (item.id != series.id) item,
-    ];
     if (candidates.isEmpty) {
-      return const _Recommendation(title: '', items: <Drama>[]);
+      return kind == '短剧'
+          ? _Recommendation(title: cellTitle, items: generic)
+          : const _Recommendation(title: '', items: <Drama>[]);
     }
-    return _Recommendation(title: '更多$kind', items: candidates);
+    return _Recommendation(
+      title: kind == '短剧' ? cellTitle : '更多$kind',
+      items: _rotationSlice(
+        candidates,
+        seed: series.id,
+        category: series.category,
+        watched: watched,
+      ),
+    );
   }
 
-  /// 按类型取首页频道内容当推荐；没有对应频道的类型（电视剧）返回空。
-  /// 频道列表按类型缓存，连续打开漫剧/电影详情时推荐位不再重复等待。
-  Future<List<Drama>> _discoverSameKind(
-    OpenhongguoClient client,
-    String kind,
-  ) async {
-    final String channel = switch (kind) {
-      '漫剧' => '漫剧',
-      '电影' => '电影',
-      _ => '',
-    };
-    if (channel.isEmpty) {
-      return const <Drama>[];
+  /// 以当前剧 id 的稳定哈希为起点做环形切片：不同剧看到不同的窗口，
+  /// 同一部剧结果稳定（详情缓存期内不会跳动）。
+  static List<Drama> _rotationSlice(
+    List<Drama> pool, {
+    required String seed,
+    required String category,
+    required Set<String> watched,
+  }) {
+    final List<Drama> ordered = rotateFrom(pool, seed);
+    final List<Drama> fresh = <Drama>[
+      for (final Drama item in ordered)
+        if (!watched.contains(item.id)) item,
+    ];
+    // 排除看过后不足一屏，就把看过的按同样顺序补在末尾，避免推荐位变短。
+    final List<Drama> picked = <Drama>[
+      ...fresh,
+      if (fresh.length < _recommendCount)
+        for (final Drama item in ordered)
+          if (watched.contains(item.id)) item,
+    ].take(_recommendCount).toList(growable: false);
+    final String target = category.trim();
+    if (target.isEmpty) {
+      return picked;
     }
-    final _CachedFeed? cached = _kindFeedCache[kind];
-    if (cached != null && cached.isFresh) {
-      return cached.items;
-    }
-    try {
-      final PagedResult<SeriesSummary> page = await client.discover(
-        DiscoverOptions(channel: channel),
-      );
-      final List<Drama> items = <Drama>[
-        for (final SeriesSummary item in page.items)
-          if (item.id.isNotEmpty && item.episodeCount > 0)
-            dramaFromSummary(item, kind: kind),
-      ];
-      _kindFeedCache[kind] = _CachedFeed(items);
-      return items;
-    } catch (_) {
-      return cached?.items ?? const <Drama>[];
-    }
+    return <Drama>[
+      for (final Drama item in picked)
+        if (item.category == target) item,
+      for (final Drama item in picked)
+        if (item.category != target) item,
+    ];
   }
 
   @override
@@ -533,38 +617,8 @@ class SdkRankRepository implements RankRepository {
       final ShortRanking ranking = await client.shortRank(
         ShortRankQuery(content: contentId, board: boardId),
       );
-      return RankPage(
-        tabs: <RankTab>[
-          for (final RankContent content in ranking.contents)
-            for (final RankBoard board in content.boards)
-              RankTab(
-                label: board.name,
-                contentId: content.id,
-                boardId: board.id,
-                selected: content.selected || board.selected,
-              ),
-        ],
-        entries: <RankEntry>[
-          // 注意用 position（页面名次，从 1 开始）而非 rank（服务端编号，
-          // 推广行前后重复、推荐榜个性化、预约榜可能全 0——v1.1.0 显示
-          // 1,1,2,3… 与全 0 的根因）。position 异常时回退行序。
-          for (final (int index, RankItem item) in ranking.items.indexed)
-            RankEntry(
-              rank: item.position > 0
-                  ? item.position
-                  : (item.rank > 0 ? item.rank : index + 1),
-              score: item.score,
-              actor: item.actor,
-              drama: dramaFromSummary(
-                SeriesSummary(
-                  id: item.seriesId,
-                  title: item.title,
-                  coverUrl: item.coverUrl,
-                ),
-              ),
-            ),
-        ],
-      );
+      // 两级目录与演员行的映射在 data/rank_mapper.dart，便于脱离网络单测。
+      return rankPageFromRanking(ranking);
     } catch (error) {
       throw OpenhongguoService.translate(error);
     }
@@ -580,19 +634,29 @@ class SdkPlaybackRepository extends PlaybackRepository {
     OpenhongguoService? service,
     DateTime Function()? now,
     List<Duration>? resolveBackoff,
+    DeviceRotation? rotation,
+    PlaybackChannel Function()? playbackChannel,
   })  : _service = service ?? OpenhongguoService.instance,
         _now = now ?? DateTime.now,
-        _backoff = resolveBackoff ?? _resolveBackoff;
+        _backoff = resolveBackoff ?? _resolveBackoff,
+        // 取址通道由 runtime.json 远程控制，见 [RuntimeConfig]。
+        _playbackChannel = playbackChannel ??
+            (() => RuntimeConfig.playbackChannel.value),
+        _injectedRotation = rotation;
 
   final OpenhongguoService _service;
   final DateTime Function() _now;
   final List<Duration> _backoff;
-  static const int _cacheLimit = 128;
+  final DeviceRotation? _injectedRotation;
+  final PlaybackChannel Function() _playbackChannel;
   final Map<String, PlaybackBundle> _cache = <String, PlaybackBundle>{};
 
   /// 进行中的解析：并发请求同一集只发一次。
   final Map<String, Future<PlaybackBundle>> _inFlight =
       <String, Future<PlaybackBundle>>{};
+  static const int _cacheLimit = 128;
+
+  /// 进行中的前台恢复：与 [_inFlight] 分开，避免和后台预加载抢同一份结果。
   final Map<String, Future<PlaybackBundle>> _foreground =
       <String, Future<PlaybackBundle>>{};
 
@@ -768,12 +832,20 @@ class SdkPlaybackRepository extends PlaybackRepository {
       if (!refreshed.allUndecodable || !isCurrent()) return refreshed;
 
       try {
-        final recovered = await _service.tryWithFreshDevice((client) async {
-          final bundle = bundleFrom(await client.resolvePlayback(episodeId));
+        Future<PlaybackBundle?> verify(OpenhongguoClient client) async {
+          final bundle = bundleFrom(await client.resolvePlayback(
+            episodeId,
+            channel: _playbackChannel().wire,
+          ));
           return bundle.hasPlayableStream && _isUsable(bundle) && isCurrent()
               ? bundle
               : null;
-        });
+        }
+
+        final rotation = _injectedRotation;
+        final recovered = await (rotation == null
+            ? _service.tryWithFreshDevice(verify)
+            : rotation.rotate(verify));
         if (recovered != null && isCurrent()) {
           _rememberPlayback(episodeId, recovered);
           _logResolve('fresh device recovered episode=$episodeId');
@@ -792,11 +864,15 @@ class SdkPlaybackRepository extends PlaybackRepository {
       try {
         final PlaybackBundle bundle = await _guard<PlaybackBundle>(
           (OpenhongguoClient client) async {
-            final PlaybackResult result =
-                await client.resolvePlayback(episodeId);
+            final PlaybackResult result = await client.resolvePlayback(
+              episodeId,
+              channel: _playbackChannel().wire,
+            );
             return bundleFrom(result);
           },
         );
+        // 全部无法解码的结果不缓存：缓存了就等于把黑屏钉死在这集上，
+        // 每次重进都拿同一份坏流，也没机会再向服务端要别的编码。
         // 记录各清晰度编码：bytevc2 等无法解码的编码会在播放器层
         // 黑屏，取址日志看不出问题，必须在这里留痕（issue #8）。
         final String codecs = bundle.streams

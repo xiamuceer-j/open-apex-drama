@@ -1,10 +1,17 @@
+import 'dart:convert';
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app_state/appearance.dart';
+import '../app_state/playback_prefs.dart';
 import '../app_state/profile.dart';
 import '../providers/sync_providers.dart';
+import '../services/diagnostic_log.dart';
 import '../services/update_prompt.dart';
 import '../services/webdav_sync_settings.dart';
 import '../theme/app_colors.dart';
@@ -12,7 +19,9 @@ import '../widgets/ambient_glow.dart';
 import '../widgets/page_header.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/setting_tile.dart';
+import '../widgets/settings_group.dart';
 import 'about_screen.dart';
+import 'playback_settings_screen.dart';
 import 'placeholder_screen.dart';
 import 'sdk_debug_screen.dart';
 import 'webdav_sync_screen.dart';
@@ -22,19 +31,39 @@ import '../widgets/desktop_scope.dart';
 /// 隐藏调试入口：仅当昵称精确等于该值时展示「SDK 调试」。
 const String _debugNickname = '上玄';
 
+/// 导出诊断日志对话框的结果。
+enum _ExportAction { copy, share }
+
+/// 生成诊断报告文本（生产实现见 [DiagnosticLog.buildReport]）。
+typedef DiagnosticReportBuilder = Future<String> Function({
+  required String appVersion,
+  required String platform,
+  required String osVersion,
+});
+
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  const SettingsScreen({super.key, this.buildDiagnosticReport});
+
+  /// 测试可注入；为空时用 [DiagnosticLog.instance]。
+  final DiagnosticReportBuilder? buildDiagnosticReport;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  /// 分享弹层的锚点（iPad / macOS 需要），取设置行的全局矩形。
+  final GlobalKey _exportTileKey = GlobalKey();
+
   bool _notificationsEnabled = true;
   bool _followSystem = true;
   bool _nightMode = false;
   bool _checkingUpdate = false;
+  bool _exporting = false;
   String _currentVersion = '';
+
+  /// 「版本+构建号」，导出报告用；平台通道未就绪时为空，报告里标「未知」。
+  String? _versionLabel;
 
   @override
   void initState() {
@@ -52,11 +81,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  /// 真实版本号；插件未注册或读取失败时保持空值（不展示版本）。
+  ///
+  /// 结果只用于展示与报告头，导出流程不等它——平台通道异常时不能让
+  /// 「复制 / 分享」一直挂着。
   Future<void> _loadVersion() async {
     try {
       final PackageInfo info = await PackageInfo.fromPlatform();
-      if (mounted) setState(() => _currentVersion = info.version);
-    } catch (_) {}
+      if (mounted) {
+        setState(() {
+          _currentVersion = info.version;
+          _versionLabel = info.buildNumber.isEmpty
+              ? info.version
+              : '${info.version}+${info.buildNumber}';
+        });
+      }
+    } catch (_) {
+      // MissingPluginException：测试环境 / 插件异常，保持空值。
+    }
   }
 
   /// 检查更新：GitHub Release latest 对比当前版本，有新版弹窗引导浏览器下载。
@@ -88,6 +130,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  /// 播放设置右侧摘要：当前倍速 + 默认清晰度，方便一眼看出播放偏好。
+  String _playbackSummary(double rate, String definition) {
+    final String speed = rate == rate.roundToDouble()
+        ? rate.toStringAsFixed(0)
+        : '$rate';
+    return '倍速 ${speed}x · ${playbackDefinitionLabel(definition)}';
+  }
+
   /// 设置页右侧状态：未配置 / 当前同步方式简称。
   String? _syncSummary(WebDavSyncState? state) {
     if (state == null) {
@@ -101,6 +151,133 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       SyncMode.daily => '每天',
       SyncMode.onChange => '自动',
     };
+  }
+
+  /// 导出诊断日志：先说明本地记录与分享范围，再按用户选择复制或分享。
+  Future<void> _exportDiagnostics() async {
+    if (_exporting) {
+      return;
+    }
+    final _ExportAction? action = await showDialog<_ExportAction>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('导出诊断日志'),
+        content: const Text(
+          '最近 48 小时、最多 300 条应用和播放事件只记录在本机，'
+          '重启后仍可导出，不会自动上传。\n\n'
+          '报告含应用与系统版本、固定事件名，不含原始错误文本、'
+          '播放链接、账号或 WebDAV 凭据。分享与否由你决定，'
+          '可以先复制文本自行检查。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_ExportAction.copy),
+            child: const Text('复制文本'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_ExportAction.share),
+            child: const Text('分享文件'),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) {
+      return;
+    }
+    _exporting = true;
+    try {
+      final String text =
+          await (widget.buildDiagnosticReport ??
+              DiagnosticLog.instance.buildReport)(
+            appVersion: _versionLabel ?? '未知',
+            platform: Platform.operatingSystem,
+            osVersion: Platform.operatingSystemVersion,
+          );
+      if (!mounted) {
+        return;
+      }
+      if (action == _ExportAction.copy) {
+        await Clipboard.setData(ClipboardData(text: text));
+        _snack('诊断日志已复制，可直接粘贴发送');
+      } else {
+        final bool? shared = await _shareDiagnosticText(text);
+        if (!mounted) {
+          return;
+        }
+        if (shared == false) {
+          _snack('无法调起系统分享，可以复制文本后手动发送');
+        } else if (shared == true) {
+          _snack('已交给系统分享');
+        }
+        // null：用户取消，或插件回报「不可用」——结果无法确认，
+        // 既不当失败也不声称成功，不提示。
+      }
+    } catch (_) {
+      // 报告读取 / 剪贴板 / 分享失败都不抛到界面，提示稍后重试。
+      _snack('导出失败，可以稍后重试');
+    } finally {
+      _exporting = false;
+    }
+  }
+
+  /// 以 UTF-8 .txt 调起系统分享。true = 已交出，false = 插件抛错（调起失败），
+  /// null = 用户取消或结果无法确认（插件回报 unavailable）。
+  Future<bool?> _shareDiagnosticText(String text) async {
+    // iPad / macOS 的分享弹层需要锚点；对话框已关闭，用设置行的位置。
+    final RenderBox? anchor =
+        _exportTileKey.currentContext?.findRenderObject() as RenderBox?;
+    final Offset center = anchor == null
+        ? MediaQuery.sizeOf(context).center(Offset.zero)
+        : anchor.localToGlobal(anchor.size.center(Offset.zero));
+    final String stamp = DateTime.now()
+        .toUtc()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[-:.]'), '')
+        .replaceFirst('T', '-');
+    final String name = 'apexdrama-diagnostics-${stamp.substring(0, 15)}.txt';
+    try {
+      final ShareResult result = await SharePlus.instance.share(
+        ShareParams(
+          files: <XFile>[
+            XFile.fromData(
+              utf8.encode(text),
+              mimeType: 'text/plain',
+              name: name,
+            ),
+          ],
+          fileNameOverrides: <String>[name],
+          subject: 'ApexDrama 诊断日志',
+          sharePositionOrigin: Rect.fromCenter(
+            center: center,
+            width: 1,
+            height: 1,
+          ),
+        ),
+      );
+      return switch (result.status) {
+        ShareResultStatus.success => true,
+        // dismissed / unavailable 都拿不到确定的分享结果：用户可能已取消，
+        // 也可能插件没实现到能报告结果（如 Windows），一律不提示。
+        ShareResultStatus.dismissed || ShareResultStatus.unavailable => null,
+      };
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -120,7 +297,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: ListView(
                 padding: EdgeInsets.fromLTRB(horizontal, 10, horizontal, 28),
                 children: <Widget>[
-                  _SettingsGroup(
+                  SettingsGroup(
                     children: <Widget>[
                       SettingTile(
                         icon: Icons.brightness_auto_outlined,
@@ -158,7 +335,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  _SettingsGroup(
+                  SettingsGroup(
                     children: <Widget>[
                       SettingTile(
                         icon: Icons.cloud_sync_outlined,
@@ -170,7 +347,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  _SettingsGroup(
+                  SettingsGroup(
                     children: <Widget>[
                       SettingTile(
                         icon: Icons.person_outline_rounded,
@@ -181,20 +358,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           Icons.person_outline_rounded,
                         ),
                       ),
-                      SettingTile(
-                        icon: Icons.play_circle_outline_rounded,
-                        title: '播放设置',
-                        onTap: () => _open(
-                          context,
-                          '播放设置',
-                          Icons.play_circle_outline_rounded,
-                        ),
-                      ),
-                      SettingTile(
-                        icon: Icons.hd_outlined,
-                        title: '清晰度选择',
-                        value: '1080P',
-                        onTap: () => _open(context, '清晰度选择', Icons.hd_outlined),
+                      ValueListenableBuilder<double>(
+                        valueListenable: playbackRateNotifier,
+                        builder: (BuildContext context, double rate, _) {
+                          return ValueListenableBuilder<String>(
+                            valueListenable: preferredDefinitionNotifier,
+                            builder:
+                                (
+                                  BuildContext context,
+                                  String definition,
+                                  Widget? child,
+                                ) {
+                                  return SettingTile(
+                                    icon: Icons.play_circle_outline_rounded,
+                                    title: '播放设置',
+                                    value: _playbackSummary(rate, definition),
+                                    onTap: () =>
+                                        openPlaybackSettings(context),
+                                  );
+                                },
+                          );
+                        },
                       ),
                       SettingTile(
                         icon: Icons.notifications_none_rounded,
@@ -244,6 +428,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             },
                       ),
                       SettingTile(
+                        key: _exportTileKey,
+                        icon: Icons.file_download_outlined,
+                        title: '导出诊断日志',
+                        onTap: _exporting ? null : _exportDiagnostics,
+                      ),
+                      SettingTile(
                         icon: Icons.info_outline_rounded,
                         title: '关于我们',
                         value: _currentVersion.isEmpty
@@ -285,26 +475,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final AppColors colors = context.colors;
-    return Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: colors.hairline, width: 0.8),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(children: children),
     );
   }
 }

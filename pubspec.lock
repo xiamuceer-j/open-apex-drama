@@ -357,6 +357,14 @@ packages:
       url: "https://pub.flutter-io.cn"
     source: hosted
     version: "1.1.4"
+  media_kit_libs_macos_video:
+    dependency: "direct main"
+    description:
+      name: media_kit_libs_macos_video
+      sha256: f26aa1452b665df288e360393758f84b911f70ffb3878032e1aabba23aa1032d
+      url: "https://pub.flutter-io.cn"
+    source: hosted
+    version: "1.1.4"
   media_kit_libs_windows_video:
     dependency: "direct main"
     description:
@@ -409,8 +417,8 @@ packages:
     dependency: "direct main"
     description:
       path: "bindings/flutter"
-      ref: df01210
-      resolved-ref: df01210aed72d8a803e0eef541bfc8cb131de716
+      ref: "32346e0"
+      resolved-ref: "32346e029d82f280211dcc007fb03aecc9337031"
       url: "https://github.com/Sxuan-Coder/openhongguo.git"
     source: git
     version: "0.4.1"

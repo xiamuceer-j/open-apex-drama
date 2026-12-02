@@ -249,9 +249,7 @@ class WebDavClient {
     Map<String, String>? headers,
   }) async {
     if (config.hasUnsupportedCredential) {
-      throw const WebDavException(
-        '账号或密码含有无法识别的字符，请改用英文 / 半角输入（全角 ＠ 已自动转换）',
-      );
+      throw const WebDavException('账号或密码含有无法识别的字符，请改用英文 / 半角输入（全角 ＠ 已自动转换）');
     }
     final http.Request request = http.Request(method, uri);
     request.headers['Authorization'] = _authorizationHeader;

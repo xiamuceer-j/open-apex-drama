@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:apexduanju/app_state/feed_prefs.dart';
 import 'package:apexduanju/app_state/playback_prefs.dart';
 import 'package:apexduanju/data/mock_data.dart';
 import 'package:apexduanju/data/remote/openhongguo_service.dart';
@@ -113,6 +114,8 @@ Finder get _centerPlayIcon => find.byWidgetPredicate(
 void main() {
   final Drama second = mockFeatured[1];
   final Drama third = mockFeatured[2];
+  setUp(() => feedLastSeriesId = second.id);
+  tearDown(() => feedLastSeriesId = '');
 
   testWidgets(
     'Windows releases standby during buffering and reuses it at EOF',
@@ -272,6 +275,7 @@ void main() {
   testWidgets('one wheel notch and arrow keys each change one drama', (
     tester,
   ) async {
+    feedLastSeriesId = third.id;
     await _pumpFeed(
       tester,
       _Catalog((_) async => DramaPage(items: [mockHero, second, third])),

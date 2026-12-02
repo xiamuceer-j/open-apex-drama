@@ -48,6 +48,15 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
   /// 季切换请求序号：连点多个季时只认最后一次的结果。
   int _seasonToken = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    if (_episodes.isEmpty) {
+      _loading = true;
+      _loadEpisodes(_seriesId, _seasonToken);
+    }
+  }
+
   Future<void> _selectSeason(SeasonInfo season) async {
     if (season.seriesId == _seriesId && (_loading || _error == null)) {
       return;
@@ -72,8 +81,12 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
     if (empty) {
       return;
     }
+    await _loadEpisodes(season.seriesId, token);
+  }
+
+  Future<void> _loadEpisodes(String seriesId, int token) async {
     try {
-      final List<EpisodeInfo> list = await widget.loadEpisodes(season.seriesId);
+      final List<EpisodeInfo> list = await widget.loadEpisodes(seriesId);
       if (!mounted || token != _seasonToken) {
         return;
       }
@@ -175,7 +188,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                 ),
               ),
             Flexible(
-              child: loadingSeasons
+              child: loadingSeasons && !_loading
                   ? _loadingIndicator('正在加载季列表')
                   : seasonsFailed
                   ? SizedBox(
@@ -199,7 +212,10 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
 
   Widget _buildBody(BuildContext context, bool sameSeason) {
     if (_loading) {
-      return _loadingIndicator('正在加载分集');
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [_loadingIndicator('正在加载分集'), const Text('正在加载分集…')],
+      );
     }
     if (_error != null) {
       return _hint(_error!);

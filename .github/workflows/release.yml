@@ -181,9 +181,65 @@ jobs:
             dist/*-windows-x64-setup.exe
           if-no-files-found: error
 
+  # 未签名 macOS 桌面包：Go SDK 编成 universal 静态库链进 Runner，
+  # ad-hoc 签名后打成 zip。没有 Developer ID 证书、不做公证，用户首次
+  # 打开需要清隔离标记（zip 内有使用说明，docs/build.md 有详细步骤）。
+  macos:
+    name: Build macOS package
+    needs: preflight
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version from tag
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag 必须是 vx.y.z 形式，当前为 ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$tag"
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          echo "code=$((major * 100 + minor * 10 + patch))" >> "$GITHUB_OUTPUT"
+
+      - name: Sync pubspec version with tag
+        run: |
+          sed -i '' -E "s/^version: .*/version: ${{ steps.v.outputs.name }}+${{ steps.v.outputs.code }}/" pubspec.yaml
+          grep -n '^version:' pubspec.yaml
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # 先单独编出 universal 静态库，出问题时这一步的日志比整包构建清楚。
+      # 显式校验产物：脚本万一提前退出（如 macOS 自带 bash 3.2 的变量解析差异），
+      # 不能让它「成功」着把缺库的状态交给下一步。
+      - name: Build Go SDK static library
+        run: |
+          ./tool/build_macos_sdk.sh
+          test -f macos/Frameworks/libopenhongguo.a
+
+      - name: Build and package
+        run: SKIP_SDK=1 ./tool/package_macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*-macos-universal.zip
+          if-no-files-found: error
+
   # 未签名 iOS 包：只做构建与附带发布，签名由使用者用 AltStore / SideStore /
-  # Sideloadly 完成。iOS 的渲染与加密流解密链路尚未在真机验证，
-  # 发布说明里会明确标注「未经测试」。
+  # Sideloadly 完成。发布说明保留自签安装指引。
   ios:
     name: Build unsigned iOS IPA
     needs: preflight
@@ -228,11 +284,11 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [preflight, android, windows, ios]
+    needs: [preflight, android, windows, macos, ios]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
       needs.preflight.result == 'success' && needs.windows.result == 'success' &&
-      needs.ios.result == 'success' &&
+      needs.macos.result == 'success' && needs.ios.result == 'success' &&
       (needs.android.result == 'success' || (needs.preflight.outputs.android == 'false' && needs.android.result == 'skipped'))
     runs-on: ubuntu-latest
     permissions:
@@ -272,12 +328,33 @@ jobs:
             echo ""
             echo "## iOS（未测试）"
             echo ""
-            echo "\`ApexDrama-${ver}_ios_unsigned.ipa\` 是未签名包，只能用 AltStore /"
-            echo "SideStore / Sideloadly 自签安装。**该版本未经测试**：iOS 上的渲染"
-            echo "（\`vo=libmpv\` 纹理管线 + VideoToolbox）与加密流解密链路尚未在真机"
-            echo "验证过，可能无法播放。Android 与 Windows 用户请忽略这个文件。"
+            echo "\`ApexDrama-${ver}_ios_unsigned.ipa\` 是未签名包，需使用 AltStore /"
+            echo "SideStore / Sideloadly 自签安装。本仓构建未经真机验证。"
           } >> NOTES.md
           echo "--- NOTES.md（含 iOS 说明）---"
+          cat NOTES.md
+
+      # macOS 包没有 Developer ID 签名与公证，用户首次打开一定会被拦。
+      # 说明固定追加，不依赖 updates.json 是否写了这一段。
+      - name: Append the macOS Gatekeeper note
+        run: |
+          ver="${{ needs.preflight.outputs.name }}"
+          {
+            echo ""
+            echo "## macOS"
+            echo ""
+            echo "\`ApexDrama-${ver}-macos-universal.zip\` 为 Apple Silicon + Intel 通用包，"
+            echo "要求 macOS 13 或更高。本项目没有付费开发者证书，未做 Apple 公证，"
+            echo "**首次打开会被 Gatekeeper 拦下**（提示「无法验证开发者」或「已损坏」）。"
+            echo "把 ApexDrama.app 拖进「应用程序」后，在终端执行一次："
+            echo ""
+            echo '```bash'
+            echo "xattr -dr com.apple.quarantine /Applications/ApexDrama.app"
+            echo '```'
+            echo ""
+            echo "之后即可正常双击打开。详见 zip 内的使用说明。"
+          } >> NOTES.md
+          echo "--- NOTES.md（含 macOS 说明）---"
           cat NOTES.md
 
       - name: Publish release
@@ -289,6 +366,7 @@ jobs:
           assets=(
             "dist/ApexDrama-$ver-windows-x64-setup.exe"
             "dist/ApexDrama-$ver-windows-x64.zip"
+            "dist/ApexDrama-$ver-macos-universal.zip"
             "dist/ApexDrama-${ver}_ios_unsigned.ipa"
           )
           if [[ "$ANDROID_BUILT" == 'true' ]]; then

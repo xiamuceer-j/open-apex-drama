@@ -8,6 +8,8 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_state/playback_prefs.dart';
+import '../app_state/feed_prefs.dart';
+import '../data/recommend_rotation.dart';
 import '../models/catalog.dart';
 import '../models/drama.dart';
 import '../models/playback.dart';
@@ -56,6 +58,7 @@ class _FeedMedia {
     required this.controller,
     required this.source,
     required this.prebuffered,
+    required this.probe,
     required this.episodes,
     required this.episode,
   });
@@ -86,6 +89,9 @@ class _FeedMedia {
     episodes: episodes,
   );
 
+  /// 这一路播放器的诊断探针（未启用诊断时为 null），随播放器释放。
+  final PlayerProbe? probe;
+
   /// 首帧渲染完成前，页面继续盖封面，避免黑屏。
   bool ready = false;
   StreamSubscription<bool>? completionSubscription;
@@ -102,6 +108,7 @@ class _FeedMedia {
     unawaited(positionSubscription?.cancel());
     unawaited(bufferingSubscription?.cancel());
     bufferingYieldTimer?.cancel();
+    probe?.release();
     try {
       await player.stop();
     } catch (_) {}
@@ -194,6 +201,24 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     return _feed[_index.clamp(0, _feed.length - 1)];
   }
 
+  /// 把上次看过的那部之后的剧排到最前，进来就是「接着往下刷」；
+  /// 记忆点不在本页（内容换过了）时按当天日期轮转，至少不会每次都从头开始。
+  /// 只改顺序不改内容，分页游标仍指向真正的下一页。
+  List<Drama> _rotateFeed(List<Drama> items) {
+    final int at = items.indexWhere((Drama d) => d.id == feedLastSeriesId);
+    final DateTime now = widget.environment.now();
+    final List<Drama> ordered = resumeFrom(
+      items,
+      lastIndex: at,
+      fallbackSeed: 'feed-${now.year}-${now.month}-${now.day}',
+    );
+    debugPrint(
+      '[watchFeed] n=${ordered.length} resumeAt=$at '
+      '${ordered.take(3).map((Drama d) => d.title).join(' / ')}',
+    );
+    return ordered;
+  }
+
   void _scheduleEnsureCurrent() {
     if (!_active ||
         !_autoplayAllowed ||
@@ -265,6 +290,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   PlayerBundle _createOutput() => widget.environment.createPlayer(
     videoOutputConfiguration(defaultVideoOutputMode()),
+    entry: PlayerEntry.watchFeed,
+    outputMode: defaultVideoOutputMode(),
   );
 
   Future<void> _retireMedia(_FeedMedia? media, {bool afterFrame = false}) {
@@ -483,6 +510,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
           dramaId: drama.id,
           player: output.player,
           controller: output.controller,
+          probe: output.probe,
           source: source,
           episodes: episodes,
           episode: episode,
@@ -519,6 +547,14 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       source = null;
     }
     return null;
+  }
+
+  /// 看剧流开流失败的固定类别；原始错误文本不进入日志。
+  void _logFeedFailure(PlayerOpenFailure failure) {
+    widget.environment.diagnosticSink?.record(
+      'feed_open_failure',
+      <String, Object>{'failure': failure},
+    );
   }
 
   Future<bool> _openMedia(
@@ -593,6 +629,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         start(),
       ]).timeout(const Duration(seconds: 15), onTimeout: () => false);
     } catch (_) {
+      _logFeedFailure(PlayerOpenFailure.exception);
       return false;
     } finally {
       opening = false;
@@ -602,6 +639,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   void _onPageChanged(int index) {
     if (index >= _feed.length) return;
+    unawaited(saveFeedLastSeriesId(_feed[index].id));
     _discardEpisodeReplacement();
     setState(() => _index = index);
     if (!_active) {
@@ -924,10 +962,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (!mounted) return;
     _browsingDetails = false;
     // 定时关闭退出的不恢复信息流：否则「已停止播放」的提示下面还在出声。
-    if (!closedBySleepTimer && _active) {
-      final current = _currentDrama();
-      if (current != null) unawaited(_ensureCurrent(current));
+    if (closedBySleepTimer || !_active) return;
+    // 复用正常的恢复路径：已就绪就直接出声并补预加载；预览是在播放页
+    // 打开期间才开完流的（或被回收了），也由它重新拉起。
+    final Drama? current = _currentDrama();
+    if (current == null) {
+      return;
     }
+    _failed.remove(current.id);
+    unawaited(_ensureCurrent(current));
   }
 
   Drama _withEpisodeCount(Drama drama, int count, String seriesId) {
@@ -1008,7 +1051,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         : feedAsync.asData?.value;
     if (!_initialized && first != null) {
       _initialized = true;
-      _feed = first.items;
+      _feed = first.isFallback ? first.items : _rotateFeed(first.items);
       _cursor = first.cursor;
       _hasMore = first.hasMore;
     }

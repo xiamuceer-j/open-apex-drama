@@ -35,10 +35,10 @@ class OpenhongguoService {
     return _creating ??= _createClient().whenComplete(() => _creating = null);
   }
 
-  File _profileFile(Directory directory) =>
+  static File profileFile(Directory directory) =>
       File('${directory.path}${Platform.pathSeparator}anonymous.json');
 
-  Future<Directory> _deviceRoot() async {
+  static Future<Directory> deviceRoot() async {
     final support = Platform.isWindows
         ? await getApplicationCacheDirectory()
         : await getApplicationSupportDirectory();
@@ -52,15 +52,15 @@ class OpenhongguoService {
     try {
       final name = await SharedPreferencesAsync().getString(_profilePreference);
       if (name != null && _profileName.hasMatch(name)) {
-        final root = await _deviceRoot();
+        final root = await deviceRoot();
         final directory = Directory('${root.path}${Platform.pathSeparator}$name');
-        if (await _profileFile(directory).exists()) selected = directory;
+        if (await profileFile(directory).exists()) selected = directory;
       }
     } catch (_) {
       // 本地设置不可读时仍可使用 SDK 默认的档案。
     }
     final client = await OpenhongguoClient.create(
-      ClientOptions(profilePath: selected == null ? null : _profileFile(selected).path),
+      ClientOptions(profilePath: selected == null ? null : profileFile(selected).path),
     );
     _profileDirectory = selected;
     return _client = client;
@@ -94,10 +94,10 @@ class OpenhongguoService {
     Future<T?> Function(OpenhongguoClient client) verify,
   ) async {
     final original = await client();
-    final root = await _deviceRoot();
+    final root = await deviceRoot();
     await root.create(recursive: true);
     final directory = await root.createTemp(_profilePrefix);
-    final file = _profileFile(directory);
+    final file = profileFile(directory);
     OpenhongguoClient? candidate;
     bool adopted = false;
     try {
@@ -168,6 +168,160 @@ class OpenhongguoService {
       message: error.toString(),
       retryable: false,
     );
+  }
+}
+
+/// 匿名设备轮换：用一份临时档案注册一台新设备，验证通过才接管为当前设备。
+///
+/// 用途：同一台设备反复解析出无法解码的流（典型是全部清晰度都是 bytevc2）时，
+/// 换一台设备往往能拿到服务端分配的另一档编码。注册次数有限，所以只在
+/// 验证确有收益时接管，并带冷却与并发守卫。
+class DeviceRotation {
+  DeviceRotation({
+    required this.currentClient,
+    required this.adopt,
+    DateTime Function()? now,
+    Future<OpenhongguoClient> Function(ClientOptions options)? create,
+    Future<Directory> Function()? rootDirectory,
+    Future<void> Function(String name)? remember,
+  })  : _now = now ?? DateTime.now,
+        _create = create ?? OpenhongguoClient.create,
+        _rootDirectory = rootDirectory ?? OpenhongguoService.deviceRoot,
+        _rememberName = remember ?? _rememberBuiltin;
+
+  /// 同一时间窗口内不再尝试换设备：每次轮换都要注册一台新匿名设备。
+  static const Duration cooldown = Duration(minutes: 1);
+
+  /// 取当前生效的客户端。
+  final Future<OpenhongguoClient> Function() currentClient;
+
+  /// 接管一台已经验证过的新客户端。
+  final void Function(OpenhongguoClient client) adopt;
+
+  final DateTime Function() _now;
+  final Future<OpenhongguoClient> Function(ClientOptions options) _create;
+  final Future<Directory> Function() _rootDirectory;
+  final Future<void> Function(String name) _rememberName;
+
+  /// 进行中的一轮轮换：并发的其他请求复用同一轮，避免同时注册多台设备。
+  Future<bool>? _running;
+  DateTime? _lastAttempt;
+
+  /// 本实例创建并接管的档案目录，下次轮换时删掉它。
+  Directory? _owned;
+
+  /// 换一台新设备执行 [verify]，返回它的结果。
+  ///
+  /// 返回 null 表示这次没有换（冷却中、正在换、或验证没通过）；调用方应
+  /// 按原有结果继续，而不是把它当成错误。
+  Future<T?> rotate<T>(
+    Future<T?> Function(OpenhongguoClient client) verify,
+  ) async {
+    final Future<bool>? running = _running;
+    if (running != null) {
+      if (!await running) {
+        return null;
+      }
+      // 已经换成功：直接在新设备上验证，不再注册第二台。
+      try {
+        return await verify(await currentClient());
+      } catch (_) {
+        return null;
+      }
+    }
+    final DateTime? last = _lastAttempt;
+    if (last != null && _now().difference(last) < cooldown) {
+      return null;
+    }
+    final Future<T?> attempt = _verifyAndAdopt(verify);
+    _running = attempt.then(
+      (T? value) => value != null,
+      onError: (Object _) => false,
+    );
+    try {
+      return await attempt;
+    } finally {
+      _running = null;
+      _lastAttempt = _now();
+    }
+  }
+
+  Future<T?> _verifyAndAdopt<T>(
+    Future<T?> Function(OpenhongguoClient client) verify,
+  ) async {
+    OpenhongguoClient? candidate;
+    Directory? directory;
+    bool adopted = false;
+    try {
+      await currentClient();
+      final Directory root = await _rootDirectory();
+      await root.create(recursive: true);
+      directory = await root.createTemp(OpenhongguoService._profilePrefix);
+      final String profilePath =
+          OpenhongguoService.profileFile(directory).path;
+      // 验证阶段关掉 SDK 自己的换设备：这次只考察这一台新设备。
+      candidate = await _create(
+        ClientOptions(profilePath: profilePath, deviceResets: 0),
+      );
+      final T? result = await verify(candidate);
+      if (result == null) {
+        return null;
+      }
+      // 验证通过才接管：按常规配置重建，恢复 SDK 自己的网络重试设置。
+      await candidate.release();
+      candidate = await _create(ClientOptions(profilePath: profilePath));
+      adopt(candidate);
+      adopted = true;
+      await _dropOwned();
+      _owned = directory;
+      await _rememberName(directory.path.split(Platform.pathSeparator).last);
+      return result;
+    } catch (_) {
+      // 轮换只是「多一次机会」，任何失败都退回调用方已有的结果。
+      return null;
+    } finally {
+      if (!adopted) {
+        await _retire(candidate);
+        if (directory != null) {
+          await _delete(directory);
+        }
+      }
+    }
+  }
+
+  /// 上一份由本实例接管的档案已经不用了：删掉，免得磁盘上越积越多。
+  Future<void> _dropOwned() async {
+    final Directory? previous = _owned;
+    _owned = null;
+    if (previous != null) {
+      await _delete(previous);
+    }
+  }
+
+  Future<void> _retire(OpenhongguoClient? client) async {
+    try {
+      await client?.release();
+    } catch (_) {
+      // 旧客户端释放失败不影响新设备。
+    }
+  }
+
+  Future<void> _delete(Directory directory) async {
+    try {
+      await directory.delete(recursive: true);
+    } catch (_) {
+      // 目录删不掉留在磁盘上也无害。
+    }
+  }
+
+  /// 记住这份档案，下次启动直接用它，否则每次启动都会退回旧设备。
+  static Future<void> _rememberBuiltin(String name) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(OpenhongguoService._profilePreference, name);
+    } catch (_) {
+      // 记不住只影响下次启动，不影响这次已接管的结果。
+    }
   }
 }
 
